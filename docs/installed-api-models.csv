@@ -1,0 +1,273 @@
+﻿product,module,class_name,bases,fields,line,source
+Painter,async_utils.py,StopSource,,stop_source: _substance_painter.async_utils.StopSource,26,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\async_utils.py
+Painter,baking.py,BakingParameters,,material_id: int,139,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\baking.py
+Painter,colormanagement.py,GenericColorSpace,Enum,sRGB; Working; Raw,30,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\colormanagement.py
+Painter,colormanagement.py,LegacyColorSpace,Enum,Linear; sRGB,51,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\colormanagement.py
+Painter,colormanagement.py,DataColorSpace,Enum,Data; DataSigned,74,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\colormanagement.py
+Painter,colormanagement.py,NormalColorSpace,Enum,NormalXYZRight; NormalXYZLeft,95,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\colormanagement.py
+Painter,colormanagement.py,Color,,"value_raw: Tuple[float, float, float]; color_space: ColorColorSpace",153,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\colormanagement.py
+Painter,display.py,Camera,,,256,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\display.py
+Painter,event.py,Event,,,41,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ProjectOpened,Event,,68,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ProjectCreated,Event,,74,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ProjectAboutToClose,Event,,80,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ProjectClosed,Event,,86,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ProjectAboutToSave,Event,file_path: str,92,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ProjectSaved,Event,,101,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ExportTexturesAboutToStart,Event,"textures: Dict[Tuple[str, str], List[str]]",107,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ExportTexturesEnded,Event,"status: ExportStatus; message: str; textures: Dict[Tuple[str, str], List[str]]",117,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ShelfCrawlingStarted,Event,shelf_name: str,131,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ShelfCrawlingEnded,Event,shelf_name: str,144,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ProjectEditionEntered,Event,,169,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ProjectEditionLeft,Event,,178,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,BusyStatusChanged,Event,busy: bool,184,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,BakingProcessAboutToStart,Event,stop_source: StopSource,197,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,BakingProcessProgress,Event,progress: float,211,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,BakingProcessEnded,Event,status: BakingStatus,224,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,LayerStacksModelDataChanged,Event,,242,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,EngineComputationsStatusChanged,Event,engine_computations_enabled: bool,252,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,GraphicalUserInterfaceStarted,Event,,263,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,TextureStateEvent,Event,"action: TextureStateEventAction; stack_id: int; tile_indices: Tuple[int, int]; channel_type: ChannelType; cache_key: int",283,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,CameraPropertiesChanged,Event,camera_id: int,328,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ReloadResourcesStarted,Event,filter: ReloadResourcesFilter,338,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ReloadedResourceResult,,old_resource_id: ResourceID; new_resource_id: ResourceID,350,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ReloadedResourceError,,resource_id: ResourceID; error_msg: str,365,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,ReloadResourcesEnded,Event,filter: ReloadResourcesFilter; reloaded_resources: List[ReloadedResourceResult]; resource_errors: List[ReloadedResourceError],380,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,event.py,Dispatcher,,,454,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\event.py
+Painter,export.py,TextureExportResult,,"status: ExportStatus; message: str; textures: Dict[Tuple[str, str], List[str]]",76,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\export.py
+Painter,export.py,PredefinedExportPreset,,name: str; url: str,230,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\export.py
+Painter,export.py,ResourceExportPreset,,resource_id: substance_painter.resource.ResourceID,313,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\export.py
+Painter,export.py,MeshExportResult,,status: ExportStatus; message: str,508,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\export.py
+Painter,layerstack.py,NodeStack,Enum,Substack; Content; Mask,140,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,GeometryMaskMeshParams,,inclusion_list: bool; meshes: List[str],204,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,GeometryMaskUVTilesParams,,inclusion_list: bool; uv_tiles: List[UVTile],223,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,ScopedModification,,,420,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,FillParamsEditorMixin,,,518,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,Node,ReadOnlyUid,,636,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,LayerNode,Node,,842,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,GroupLayerNode,LayerNode,,1171,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,PaintLayerNode,LayerNode,,1205,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,InstanceLayerNode,LayerNode,,1214,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,FillLayerNode,"FillParamsEditorMixin, SourceEditorMixin, LayerNode",,1231,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,GeneratorEffectNode,"ActiveChannelsMixin, Node",,1241,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,PaintEffectNode,Node,,1275,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,FillEffectNode,"FillParamsEditorMixin, SourceEditorMixin, Node",,1284,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,LevelsEffectNode,Node,,1290,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,CompareMaskEffectParams,,channel: ChannelType; left_operand: CompareMaskEffectOperand; right_operand: CompareMaskEffectOperand; operation: CompareMaskEffectOperation; constant: float; tolerance: float; hardness: float,1346,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,CompareMaskEffectNode,Node,,1372,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,FilterEffectNode,"ActiveChannelsMixin, Node",,1411,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,ColorSelectionEffectParams,,id_mask: Optional[substance_painter.resource.ResourceID]; output_value: float; hardness: float; tolerance: float; background_color: ColorSelectionBackgroundColor; colors: List[Color],1446,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,ColorSelectionEffectNode,Node,,1468,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,AnchorPointEffectNode,Node,,1505,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,UVTransformationParams,,scale_mode: ScaleMode; scale: List[float]; rotation: float; offset: List[float],1599,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,Projection3DParams,,offset: List[float]; rotation: List[float]; scale: List[float],1628,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,ProjectionCullingParams,,enabled: bool; hardness: float,1644,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,UVProjectionParams,,filtering_mode: FilteringMode; uv_wrapping_mode: UVWrapMode; uv_transformation: UVTransformationParams,1657,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,TriplanarProjectionParams,,filtering_mode: FilteringMode; shape_crop_mode: ShapeCropMode; hardness: float; uv_transformation: UVTransformationParams; projection_3d: Projection3DParams,1682,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,PlanarProjectionParams,,filtering_mode: FilteringMode; uv_wrapping_mode: UVWrapMode; shape_crop_mode: ShapeCropMode; depth_culling: ProjectionCullingParams; backface_culling: ProjectionCullingParams; backface_culling_angle: float; uv_transformation: UVTransformationParams; projection_3d: Projection3DParams,1712,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,WarpProjectionParams,,filtering_mode: FilteringMode; uv_wrapping_mode: UVWrapMode; shape_crop_mode: ShapeCropMode; projection_depth: float; depth_culling: ProjectionCullingParams; uv_transformation: UVTransformationParams; projection_3d: Projection3DParams,1750,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,SphericalProjectionParams,,filtering_mode: FilteringMode; uv_wrapping_mode: UVWrapMode; shape_crop_mode: ShapeCropMode; uv_transformation: UVTransformationParams; projection_3d: Projection3DParams,1784,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,CylindricalProjectionParams,,filtering_mode: FilteringMode; uv_wrapping_mode: UVWrapMode; shape_crop_mode: ShapeCropMode; angle: float; backface_culling: ProjectionCullingParams; uv_transformation: UVTransformationParams; projection_3d: Projection3DParams,1814,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,UVSetToUVSetProjectionParams,,source_uv_set: int; filtering_mode: FilteringMode; uv_wrapping_mode: UVWrapMode; uv_transformation: UVTransformationParams,1852,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,MirrorSymmetryParams,,axis: SymmetryAxis; flip_u: bool; flip_v: bool; axis_position: List[float],1888,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,RadialSymmetryParams,,axis: SymmetryAxis; flip_u: bool; flip_v: bool; axis_position: List[float]; count: int; angle_span: float,1909,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,layerstack.py,InsertPosition,,node_id: int; node_stack: Optional[int],1943,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\layerstack.py
+Painter,levels.py,LevelsParamsRGB,,"input_min: Tuple[float, float, float]; input_max: Tuple[float, float, float]; gamma: Tuple[float, float, float]; output_min: Tuple[float, float, float]; output_max: Tuple[float, float, float]; clamp: bool",35,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\levels.py
+Painter,levels.py,LevelsParamsMono,,input_min: float; input_max: float; gamma: float; output_min: float; output_max: float; clamp: bool,55,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\levels.py
+Painter,project.py,AutoUnwrapUVTilesSettingsUVTilesCount,,uv_tile_count_max: int,211,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\project.py
+Painter,project.py,AutoUnwrapUVTilesSettingsTexelDensity,,texel_density: float; reference_resolution: int,227,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\project.py
+Painter,project.py,AutoUnwrapSettings,,recompute_seams: bool; recompute_uv_islands: bool; recompute_packing: bool; margin_size: float; island_orientation: AutoUnwrapUVIslandOrientation; uv_tiles_settings: AutoUnwrapUVTilesSettings; avoid_elongated_uv_islands: bool; create_fewer_seams: bool,255,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\project.py
+Painter,project.py,UsdSettings,,scope_name: str; variants: dict; subdivision_level: int; frame: int,347,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\project.py
+Painter,project.py,GltfSettings,,invert_normal_maps: bool,381,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\project.py
+Painter,project.py,Settings,,"default_save_path: str; normal_map_format: NormalMapFormat; tangent_space_mode: TangentSpace; project_workflow: ProjectWorkflow; export_path: str; default_texture_resolution: int; import_cameras: bool; mesh_unit_scale: float; mesh_settings: Union[UsdSettings, GltfSettings]; auto_unwrap_settings: AutoUnwrapSettings",394,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\project.py
+Painter,project.py,MeshReloadingSettings,,import_cameras: bool; preserve_strokes: bool; mesh_settings: UsdSettings; auto_unwrap_settings: AutoUnwrapSettings,456,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\project.py
+Painter,project.py,ReloadMeshStatus,enum.Enum,SUCCESS; ERROR,924,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\project.py
+Painter,project.py,BoundingBox,,dimensions: List[float]; center: List[float]; radius: float,983,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\project.py
+Painter,project.py,Metadata,,,1027,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\project.py
+Painter,properties.py,Property,,handle: _substance_painter.data_tweak.PythonTweak,62,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\properties.py
+Painter,resource.py,ResourceLocation,enum.Enum,SESSION; PROJECT; SHELF,37,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,ResourceID,,context: str; name: str; version: str,86,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,Usage,enum.Enum,ALPHA; BASE_MATERIAL; BRUSH; COLOR_LUT; EMITTER; ENVIRONMENT; EXPORT; FILTER; FONT; GENERATOR; PARTICLE; PROCEDURAL; RECEIVER; SHADER; SMART_MASK; SMART_MATERIAL; TEXTURE; TOOL,217,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,Type,enum.Enum,ABR_PACKAGE; BRUSH; EXPORT; FONT; IMAGE; PRESET; RESOURCE; SCRIPT; SHADER; SMART_MASK; SMART_MATERIAL; SUBSTANCE; SUBSTANCE_PACKAGE; VECTORIAL,271,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,Resource,,handle: _substance_painter.resource.ResourceHandle,313,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,StandardQuery,,ALL_RESOURCES; PROJECT_RESOURCES; SESSION_RESOURCES; SHELVES_RESOURCES,611,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,UpdateProjectError,,old_resource_id: ResourceID; new_resource_id: ResourceID; details: typing.List[str],811,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,UpdateProjectResult,,status: UpdateProjectStatus; errors: typing.List[UpdateProjectError],828,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,Shelf,,,919,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,Shelves,,,1042,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,AllResourcesFilter,,,1175,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,ProjectFilter,,,1186,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,ResourcesListFilter,,resources: typing.List[ResourceID],1198,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,ResourcesUsedByProjectFilter,,,1211,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,SessionFilter,,,1223,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,resource.py,ShelvesListFilter,,shelves: typing.List[Shelf],1233,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\resource.py
+Painter,source.py,FontResolutionMode,Enum,Auto; Manual,94,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,ResolutionMode,Enum,Auto; Asset; Custom; TextureSet; UVTile; Document; Manual,141,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,ResolutionOverride,,"mode: ResolutionMode; value: Tuple[int, int]; log2_offset: int",207,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,ActiveChannelsMixin,,,300,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,SourceEditorMixin,ActiveChannelsMixin,,324,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,SourceUniformColor,ReadOnlyUid,,447,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,SourceBitmap,ReadOnlyUid,,469,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,SourceFontParams,_ResolutionOverrideDeprecated,"text: str | None; auto_size: bool; size: float | None; horizontal_alignment: HorizontalAlignment; vertical_alignment: VerticalAlignment; color: Color; background_color: Color; background_opacity: float | None; line_spacing: float; character_spacing: float; offset: Tuple[float, float]; resolution: ResolutionOverride",531,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,SourceFont,ReadOnlyUid,,577,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,SourceVectorialParams,_ResolutionOverrideDeprecated,"artboard_id: str | None; scope: str | None; resolution: ResolutionOverride; crop_area_mode: CropAreaMode; crop_area_value: Tuple[float, float, float, float]; fit_to_square: bool",633,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,SourceVectorial,ReadOnlyUid,,664,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,OutputMappingIterator,,,709,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,OutputMapping,ReadOnlyUid,,727,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,SourceSubstance,ReadOnlyUid,,769,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,ChannelMappingIterator,,,983,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,ChannelMapping,ReadOnlyUid,,1001,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,source.py,SourceReference,ReadOnlyUid,,1041,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\source.py
+Painter,textureset.py,Resolution,,width: int; height: int,187,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\textureset.py
+Painter,textureset.py,Channel,,channel_id: int,212,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\textureset.py
+Painter,textureset.py,UVTile,_FrozenUVTile,,335,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\textureset.py
+Painter,textureset.py,Stack,,stack_id: int,503,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\textureset.py
+Painter,textureset.py,TextureSet,_FrozenTextureSet,,808,C:\Program Files\Adobe\Adobe Substance 3D Painter\resources\python\modules\substance_painter\textureset.py
+Designer,context.py,Context,APIContext,,20,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\context.py
+Designer,logger.py,LogLevel,Enum,Info; Warning; Error,15,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\logger.py
+Designer,logger.py,SDRuntimeLogHandler,logging.StreamHandler,,20,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\logger.py
+Designer,api/apicontext.py,APIContext,,,18,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\apicontext.py
+Designer,api/apiexception.py,APIException,BaseException,,10,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\apiexception.py
+Designer,api/qtforpythonuimgrwrapper.py,QtForPythonUIMgrWrapper,object,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\qtforpythonuimgrwrapper.py
+Designer,api/sdapiobject.py,SDApiError,Enum,NoError; NoErrorOutputParamNotSet; Undefined; InvalidArgument; MemoryAllocationFailed; IndexOutOfBounds; TypeConversionFailed; WriteToDeviceFailed; InvalidSubstanceEngine; InvalidHandle; InvalidType; InvalidValue; NotImplemented; NotSupported; ItemNotFound; DataIsReadOnly; DataIsFunctionOnly; ReadFromDeviceFailed; PackageNotSaved,21,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdapiobject.py
+Designer,api/sdapiobject.py,SDAPIObject,,,64,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdapiobject.py
+Designer,api/sdappinteropmgr.py,SDAppInteropMgr,SDAPIObject,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdappinteropmgr.py
+Designer,api/sdapplication.py,SDApplicationPath,Enum,InstallationDir; DefaultResourcesDir; DefaultTemporaryDir,31,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdapplication.py
+Designer,api/sdapplication.py,SDApplication,SDAPIObject,,42,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdapplication.py
+Designer,api/sdarray.py,SDArray,"SDAPIObject, Sequence[T], Iterable[T]",,26,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdarray.py
+Designer,api/sdbasetypes.py,SDGammaType,Enum,Default; Linear; SRGB,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,bool2,ctypes.Structure,,34,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,bool3,ctypes.Structure,,49,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,bool4,ctypes.Structure,,67,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,int2,ctypes.Structure,,88,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,int3,ctypes.Structure,,103,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,int4,ctypes.Structure,,121,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,float2,ctypes.Structure,,142,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,float3,ctypes.Structure,,157,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,float4,ctypes.Structure,,175,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,double2,ctypes.Structure,,196,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,double3,ctypes.Structure,,211,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,double4,ctypes.Structure,,229,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,ColorRGB,ctypes.Structure,,250,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,ColorRGBA,ctypes.Structure,,268,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdbasetypes.py,SDBaseTypes,SDAPIObject,,289,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdbasetypes.py
+Designer,api/sdcallbackmap.py,SDCallbackMap,object,,14,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdcallbackmap.py
+Designer,api/sdcolormanagementengine.py,SDColorManagementEngine,SDAPIObject,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdcolormanagementengine.py
+Designer,api/sdcolorspace.py,SDColorSpace,SDAPIObject,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdcolorspace.py
+Designer,api/sdconnection.py,SDConnection,SDAPIObject,,26,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdconnection.py
+Designer,api/sddefinition.py,SDDefinition,SDAPIObject,,26,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sddefinition.py
+Designer,api/sdexceptions.py,SDIndexException,IndexError,,10,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdexceptions.py
+Designer,api/sdexceptions.py,SDAPIErrorMsg,BaseException,,14,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdexceptions.py
+Designer,api/sdexceptions.py,SDAPIErrorCode,BaseException,,18,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdexceptions.py
+Designer,api/sdgraph.py,SDGraph,SDResource,,28,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdgraph.py
+Designer,api/sdgraphdefinition.py,SDGraphDefinition,SDAPIObject,,26,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdgraphdefinition.py
+Designer,api/sdgraphdefinitionmgr.py,SDGraphDefinitionMgr,SDAPIObject,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdgraphdefinitionmgr.py
+Designer,api/sdgraphobject.py,SDGraphObject,SDAPIObject,,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdgraphobject.py
+Designer,api/sdgraphobjectcomment.py,SDGraphObjectComment,SDGraphObject,,26,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdgraphobjectcomment.py
+Designer,api/sdgraphobjectframe.py,SDGraphObjectFrame,SDGraphObject,,27,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdgraphobjectframe.py
+Designer,api/sdgraphobjectpin.py,SDGraphObjectPin,SDGraphObject,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdgraphobjectpin.py
+Designer,api/sdgraphpresetinput.py,SDGraphPresetInput,SDAPIObject,,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdgraphpresetinput.py
+Designer,api/sdhistoryutils.py,SDHistoryUtils,SDAPIObject,,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdhistoryutils.py
+Designer,api/sdhistoryutils.py,UndoGroup,object,,59,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdhistoryutils.py
+Designer,api/sdmaterialmodeldescription.py,SDMaterialModelDescription,SDAPIObject,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdmaterialmodeldescription.py
+Designer,api/sdmetadatadict.py,SDMetadataDict,SDAPIObject,,29,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdmetadatadict.py
+Designer,api/sdmodule.py,SDModule,SDAPIObject,,26,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdmodule.py
+Designer,api/sdmodulemgr.py,SDModuleMgr,SDAPIObject,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdmodulemgr.py
+Designer,api/sdnode.py,SDNode,SDAPIObject,,35,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdnode.py
+Designer,api/sdpackage.py,SDPackage,SDAPIObject,,27,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdpackage.py
+Designer,api/sdpackagedependency.py,SDPackageDependency,SDAPIObject,,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdpackagedependency.py
+Designer,api/sdpackagemgr.py,SDPackageMgr,SDAPIObject,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdpackagemgr.py
+Designer,api/sdplugin.py,SDPluginStatus,Enum,Loaded; Unloaded; LoadFailed,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdplugin.py
+Designer,api/sdplugin.py,SDPlugin,SDAPIObject,,34,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdplugin.py
+Designer,api/sdpluginmgr.py,SDPluginMgr,SDAPIObject,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdpluginmgr.py
+Designer,api/sdproperty.py,SDPropertyCategory,Enum,Annotation; Input; Output,27,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdproperty.py
+Designer,api/sdproperty.py,SDPropertyInheritanceMethod,Enum,RelativeToInput; RelativeToParent; Absolute,32,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdproperty.py
+Designer,api/sdproperty.py,SDProperty,SDAPIObject,,40,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdproperty.py
+Designer,api/sdresource.py,EmbedMethod,Enum,Undefined; Linked; CopiedAndLinked; BinaryEmbedded,33,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdresource.py
+Designer,api/sdresource.py,SDResource,SDAPIObject,,45,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdresource.py
+Designer,api/sdresourcebitmap.py,SDResourceBitmap,SDResource,,27,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdresourcebitmap.py
+Designer,api/sdresourcecustom.py,SDResourceCustom,SDResource,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdresourcecustom.py
+Designer,api/sdresourcefolder.py,SDResourceFolder,SDResource,,26,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdresourcefolder.py
+Designer,api/sdresourcefont.py,SDResourceFont,SDResource,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdresourcefont.py
+Designer,api/sdresourcescene.py,SDResourceScene,SDResource,,27,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdresourcescene.py
+Designer,api/sdresourcesvg.py,SDResourceSVG,SDResource,,26,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdresourcesvg.py
+Designer,api/sdspotcolorlibrary.py,SDSpotColorLibrary,SDAPIObject,,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdspotcolorlibrary.py
+Designer,api/sdtexture.py,SBSPixelFormat,Enum,Unknown; LUM8; LUMALPHA8; RGB8; BGR8; RGBA8; BGRA8; LUM16; LUMALPHA16; RGB16; RGBA16; LUM16F; LUMALPHA16F; RGB16F; RGBA16F; LUM32F; LUMALPHA32F; RGB32F; RGBA32F,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtexture.py
+Designer,api/sdtexture.py,SDTexture,SDAPIObject,,46,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtexture.py
+Designer,api/sdtype.py,SDTypeModifier,Enum,Auto; Uniform; Varying,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtype.py
+Designer,api/sdtype.py,SDType,SDAPIObject,,34,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtype.py
+Designer,api/sdtypearray.py,SDTypeArray,SDType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypearray.py
+Designer,api/sdtypebasetype.py,SDTypeBaseType,SDType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypebasetype.py
+Designer,api/sdtypebool.py,SDTypeBool,SDTypeBaseType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypebool.py
+Designer,api/sdtypebool2.py,SDTypeBool2,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypebool2.py
+Designer,api/sdtypebool3.py,SDTypeBool3,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypebool3.py
+Designer,api/sdtypebool4.py,SDTypeBool4,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypebool4.py
+Designer,api/sdtypecolorrgb.py,SDTypeColorRGB,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypecolorrgb.py
+Designer,api/sdtypecolorrgba.py,SDTypeColorRGBA,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypecolorrgba.py
+Designer,api/sdtypecustom.py,SDTypeCustom,SDType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypecustom.py
+Designer,api/sdtypedouble.py,SDTypeDouble,SDTypeBaseType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypedouble.py
+Designer,api/sdtypedouble2.py,SDTypeDouble2,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypedouble2.py
+Designer,api/sdtypedouble3.py,SDTypeDouble3,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypedouble3.py
+Designer,api/sdtypedouble4.py,SDTypeDouble4,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypedouble4.py
+Designer,api/sdtypeenum.py,SDTypeEnum,SDType,,29,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypeenum.py
+Designer,api/sdtypefloat.py,SDTypeFloat,SDTypeBaseType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypefloat.py
+Designer,api/sdtypefloat2.py,SDTypeFloat2,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypefloat2.py
+Designer,api/sdtypefloat3.py,SDTypeFloat3,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypefloat3.py
+Designer,api/sdtypefloat4.py,SDTypeFloat4,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypefloat4.py
+Designer,api/sdtypeint.py,SDTypeInt,SDTypeBaseType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypeint.py
+Designer,api/sdtypeint2.py,SDTypeInt2,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypeint2.py
+Designer,api/sdtypeint3.py,SDTypeInt3,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypeint3.py
+Designer,api/sdtypeint4.py,SDTypeInt4,SDTypeVector,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypeint4.py
+Designer,api/sdtypematrix.py,SDTypeMatrix,SDType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypematrix.py
+Designer,api/sdtypestring.py,SDTypeString,SDTypeBaseType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypestring.py
+Designer,api/sdtypestruct.py,SDTypeStruct,SDType,,29,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypestruct.py
+Designer,api/sdtypetexture.py,SDTypeTexture,SDType,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypetexture.py
+Designer,api/sdtypeusage.py,SDTypeUsage,SDType,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypeusage.py
+Designer,api/sdtypevector.py,SDTypeVector,SDType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypevector.py
+Designer,api/sdtypevoid.py,SDTypeVoid,SDType,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdtypevoid.py
+Designer,api/sduimgr.py,SDUIMgr,SDAPIObject,,32,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sduimgr.py
+Designer,api/sdusage.py,SDUsage,SDAPIObject,,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdusage.py
+Designer,api/sdvalue.py,SDValue,SDAPIObject,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvalue.py
+Designer,api/sdvaluearray.py,SDValueArray,SDValue,,27,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluearray.py
+Designer,api/sdvaluebasetype.py,SDValueBaseType,SDValue,,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluebasetype.py
+Designer,api/sdvaluebool.py,SDValueBool,SDValueBaseType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluebool.py
+Designer,api/sdvaluebool2.py,SDValueBool2,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluebool2.py
+Designer,api/sdvaluebool3.py,SDValueBool3,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluebool3.py
+Designer,api/sdvaluebool4.py,SDValueBool4,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluebool4.py
+Designer,api/sdvaluecolorrgb.py,SDValueColorRGB,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluecolorrgb.py
+Designer,api/sdvaluecolorrgba.py,SDValueColorRGBA,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluecolorrgba.py
+Designer,api/sdvaluecustom.py,SDValueCustom,SDValue,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluecustom.py
+Designer,api/sdvaluedouble.py,SDValueDouble,SDValueBaseType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluedouble.py
+Designer,api/sdvaluedouble2.py,SDValueDouble2,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluedouble2.py
+Designer,api/sdvaluedouble3.py,SDValueDouble3,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluedouble3.py
+Designer,api/sdvaluedouble4.py,SDValueDouble4,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluedouble4.py
+Designer,api/sdvalueenum.py,SDValueEnum,SDValue,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvalueenum.py
+Designer,api/sdvaluefloat.py,SDValueFloat,SDValueBaseType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluefloat.py
+Designer,api/sdvaluefloat2.py,SDValueFloat2,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluefloat2.py
+Designer,api/sdvaluefloat3.py,SDValueFloat3,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluefloat3.py
+Designer,api/sdvaluefloat4.py,SDValueFloat4,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluefloat4.py
+Designer,api/sdvalueint.py,SDValueInt,SDValueBaseType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvalueint.py
+Designer,api/sdvalueint2.py,SDValueInt2,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvalueint2.py
+Designer,api/sdvalueint3.py,SDValueInt3,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvalueint3.py
+Designer,api/sdvalueint4.py,SDValueInt4,SDValueVector,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvalueint4.py
+Designer,api/sdvaluematrix.py,SDValueMatrix,SDValue,,27,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluematrix.py
+Designer,api/sdvalueserializer.py,SDValueSerializer,SDAPIObject,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvalueserializer.py
+Designer,api/sdvaluespotcolor.py,SDValueSpotColor,SDValueBaseType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluespotcolor.py
+Designer,api/sdvaluestring.py,SDValueString,SDValueBaseType,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluestring.py
+Designer,api/sdvaluestruct.py,SDValueStruct,SDValue,,28,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluestruct.py
+Designer,api/sdvaluetexture.py,SDValueTexture,SDValue,,26,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluetexture.py
+Designer,api/sdvalueusage.py,SDValueUsage,SDValue,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvalueusage.py
+Designer,api/sdvaluevector.py,SDValueVector,SDValue,,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sdvaluevector.py
+Designer,tools/graphlayout.py,AlignmentDirection,,Horizontal; Vertical,17,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\tools\graphlayout.py
+Designer,tools/graphlayout.py,NodeInfo,,,33,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\tools\graphlayout.py
+Designer,ui/graphgrid.py,GraphGrid,,,10,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\ui\graphgrid.py
+Designer,api/sbs/sdsbsarexporter.py,SDCompressionMode,Enum,Auto; Best; NoCompression,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sbs\sdsbsarexporter.py
+Designer,api/sbs/sdsbsarexporter.py,SDSBSARExporter,SDAPIObject,,36,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sbs\sdsbsarexporter.py
+Designer,api/sbs/sdsbscompgraph.py,SDSBSCompGraph,SDGraph,,33,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sbs\sdsbscompgraph.py
+Designer,api/sbs/sdsbscompgraphpreset.py,SDSBSCompGraphPreset,SDAPIObject,,25,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sbs\sdsbscompgraphpreset.py
+Designer,api/sbs/sdsbscompnode.py,SDSBSCompNode,SDNode,,26,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sbs\sdsbscompnode.py
+Designer,api/sbs/sdsbsfunctiongraph.py,SDSBSFunctionGraph,SDGraph,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sbs\sdsbsfunctiongraph.py
+Designer,api/sbs/sdsbsfunctionnode.py,SDSBSFunctionNode,SDNode,,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sbs\sdsbsfunctionnode.py
+Designer,api/sbs/sdsbsfxmapgraph.py,SDSBSFxMapGraph,SDGraph,,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sbs\sdsbsfxmapgraph.py
+Designer,api/sbs/sdsbsfxmapnode.py,SDSBSFxMapNode,SDNode,,23,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sbs\sdsbsfxmapnode.py
+Designer,api/sbs/sdsbsgraphthumbnailgenerator.py,SDSBSGraphThumbnailGenerator,SDAPIObject,,24,C:\Program Files\Adobe\Adobe Substance 3D Designer\resources\python\sd\api\sbs\sdsbsgraphthumbnailgenerator.py

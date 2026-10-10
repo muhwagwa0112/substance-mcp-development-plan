@@ -1,0 +1,76 @@
+﻿repo,file,line,operation,handler,mechanism
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,204,bridge.ping,bridge_ping,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,209,app.info,app_info,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,223,project.info,project_info,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,245,project.status,project_status,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,275,project.create,project_create,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,308,project.open,project_open,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,316,project.save,project_save,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,330,project.close,project_close,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,342,resource.search,resource_search,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,410,baking.get_parameters,baking_get_parameters,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,463,baking.set_parameters,baking_set_parameters,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,520,baking.bake,baking_bake,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,536,baking.status,baking_status,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,541,baking.cancel,baking_cancel,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,554,layers.tree,layers_tree,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,562,layers.get,layers_get,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,580,layers.insert_fill,layers_insert_fill,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,588,layers.insert_paint,layers_insert_paint,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,596,layers.insert_group,layers_insert_group,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,604,layers.insert_smart_material,layers_insert_smart_material,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,617,layers.insert_smart_mask,layers_insert_smart_mask,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,627,layers.insert_generator_effect,layers_insert_generator_effect,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,639,layers.insert_filter_effect,layers_insert_filter_effect,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,651,layers.insert_levels_effect,layers_insert_levels_effect,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,693,layers.add_mask,layers_add_mask,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,703,layers.delete,layers_delete,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,721,layers.set,layers_set,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,809,resource.import,resource_import,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,827,layers.set_fill_source,layers_set_fill_source,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,883,source.get_parameters,source_get_parameters,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,900,source.set_parameters,source_set_parameters,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,931,source.apply_preset,source_apply_preset,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,975,export.textures,export_textures,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,997,export.list_presets,export_list_presets,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,1029,ui.screenshot,ui_screenshot,op decorator
+jwang47__substance-painter-mcp,painter_plugin/substance_painter_mcp_bridge/ops.py,1078,python.exec,python_exec,op decorator
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,get_scene_info,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,create_package,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,create_graph,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,delete_graph,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,open_graph,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,get_graph_info,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,save_package,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,diagnostic,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,create_node,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,create_instance_node,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,create_output_node,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,create_frame,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,delete_node,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,move_node,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,duplicate_node,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,get_node_info,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,inspect_node,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,get_preview,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,export_output,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,list_controls,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,set_controls,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,list_graph_inputs,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,set_graph_input,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,set_node_comment,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,load_package,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,get_nested_graph_state,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,get_fx_map_graph_state,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,apply_nested_graph_state,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,apply_fx_map_graph_state,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,apply_nested_graph_patch,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,apply_fx_map_graph_patch,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,bind_parameter_input,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,connect_nodes,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,disconnect_nodes,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,set_parameter,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,set_graph_output_size,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,arrange_nodes,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,refresh_plugin,See command_handler.py and mixins,PLUGIN_COMMANDS
+yamahigashi__dcc-mcp-substancedesigner,plugin/commands/command_catalog.py,3,execute_python,See command_handler.py and mixins,PLUGIN_COMMANDS
