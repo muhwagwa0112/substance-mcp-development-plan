@@ -1,0 +1,13 @@
+# Off-center rectangular UV fixture (centimeter units).
+o MCP_UV_Offset_Plane
+v -1 2 -7
+v 7 2 -7
+v 7 2 5
+v -1 2 5
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+vn 0 1 0
+usemtl MCP_UV_Offset
+f 1/1/1 4/4/1 3/3/1 2/2/1

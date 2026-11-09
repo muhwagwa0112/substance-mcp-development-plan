@@ -1,0 +1,5 @@
+﻿# MCP servers for this project, used by codex-proj. One name per line.
+# Available: node_repl, Roblox_Studio, blender, blender_lab, vibe-print, synthv-agent-bridge, cubase-complete, unityMCP, warudo-agent-bridge, substance-painter-next, substance-sampler-next, substance-designer-next
+substance-painter-next   # .spp files
+substance-designer-next   # .sbs files
+substance-sampler-next   # .ssa files

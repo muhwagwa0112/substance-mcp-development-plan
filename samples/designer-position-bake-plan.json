@@ -1,0 +1,64 @@
+{
+  "Common": {
+    "base.uv_set": 0,
+    "output_format": "png",
+    "output_name": "designer-position-plan",
+    "output_size": [
+      64,
+      64
+    ],
+    "selected_meshes": [],
+    "uv_tiles": [
+      [
+        0,
+        0
+      ]
+    ]
+  },
+  "bakers": [
+    {
+      "baker": "Position.Rasterised",
+      "identifier": "Position",
+      "parameters": {
+        "axis": "x",
+        "base.uv_set": "Value from Common/base.uv_set",
+        "is_selected": true,
+        "mode": "all_axes",
+        "normalization": "bsphere",
+        "normalization_scale": "full_scene",
+        "output_format": "Value from Common/output_format",
+        "output_name": "Value from Common/output_name",
+        "output_size": "Value from Common/output_size",
+        "selected_meshes": "Value from Common/selected_meshes"
+      }
+    }
+  ],
+  "enable_mip_diffusion": true,
+  "low_scene_path": "D:/SP_MCP/samples/plane.obj",
+  "output_path": "D:/SP_MCP/samples/output",
+  "padding_radius": 1,
+  "per_fragment_binormal": false,
+  "sbsoutput_place_into_specific_folder": false,
+  "sbsoutput_resource_method": "linked",
+  "settingsInfo": {
+    "version": 2
+  },
+  "CommonProjection": {
+    "cage_scene_path": "",
+    "cull_backfaces": true,
+    "high_scene_paths": [],
+    "hit_strategy": "inward",
+    "max_depth": 0.01,
+    "max_height": 0.01,
+    "mesh_match_mode": "match_all",
+    "normalized_distance": true,
+    "offset_map_path": "",
+    "sampling_rate": "none",
+    "skew_correction": false,
+    "skew_map_invert": false,
+    "skew_map_path": "",
+    "smooth_normals": true,
+    "use_cage": false,
+    "use_lowdef_as_highdef": true
+  }
+}
