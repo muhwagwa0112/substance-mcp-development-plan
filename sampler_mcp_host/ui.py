@@ -280,7 +280,8 @@ class UIService:
 
     def dismiss(self, ctx, args):
         from PySide6.QtCore import QTimer, Qt
-        from PySide6.QtTest import QTest
+        from .qt_input import qtest as _qtest
+        QTest = _qtest()
         window = self.main_window()
         self.controls.require_foreground(window)
         job = ctx.jobs.create("sampler_ui_dismiss")

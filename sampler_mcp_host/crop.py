@@ -12,15 +12,20 @@ class CropService:
     @staticmethod
     def require_version():
         from PySide6.QtCore import QCoreApplication
+        from .host_versions import CROP_VERSIONS
         version = QCoreApplication.instance().applicationVersion()
-        if version not in ("6.0.4", "6.0.4.0"):
-            raise PreconditionError("crop_host_version_unprobed", "The native Crop profile was observed only in Sampler 6.0.4.")
+        if version not in CROP_VERSIONS:
+            raise PreconditionError("crop_host_version_unprobed", "The native Crop profile has not been verified in this Sampler version.")
 
     def profile(self, layer):
+        from PySide6.QtCore import QCoreApplication
+        from .host_versions import VERIFIED_6_1_0
         self.require_version()
+        version = QCoreApplication.instance().applicationVersion()
         native = layer.native
-        if (enum_name(native.type) != "layer_filter" or list(native.presets) != ["Crop"]
-                or [usage.id for usage in native.output_usages] != ["output_resolution"]):
+        outputs = [usage.id for usage in native.output_usages]
+        outputs_ok = outputs == ["output_resolution"] or (version in VERIFIED_6_1_0 and not outputs)
+        if enum_name(native.type) != "layer_filter" or list(native.presets) != ["Crop"] or not outputs_ok:
             raise PreconditionError("native_crop_required", "Use the current Crop created by the native side tool. The legacy catalog Crop is a different filter.")
         params = {}
         for p in native.parameters:
@@ -100,7 +105,8 @@ class CropService:
 
     def add(self, ctx, args):
         from PySide6.QtCore import QPointF, Qt
-        from PySide6.QtTest import QTest
+        from .qt_input import qtest as _qtest
+        QTest = _qtest()
         from .ui_export import ancestor
         self.require_version()
         source = self.a.layers.resolve(ctx, args["source_layer"])
@@ -115,15 +121,19 @@ class CropService:
             raise PreconditionError("crop_side_control", "Use the observed native side_button_crop control.")
         if not controls.same_window(row_control.window, button.window):
             raise PreconditionError("crop_control_window", "Source row and Crop button must belong to the same Sampler window.")
-        layers = list(source.asset.native.get_layers())
+        with self.a._asset_snapshot.readonly_native_read():
+            layers = list(source.asset.native.get_layers())
         position = source.native.position
         if sorted(item.position for item in layers) != list(range(len(layers))):
             raise PreconditionError("crop_stack_positions", "Crop creation requires a consecutive native layer stack.")
         before = [self.signature(item) for item in sorted(layers, key=lambda item: item.position)]
         if sum(item.name == source.native.name for item in layers) != 1:
             raise PreconditionError("crop_source_ambiguous", "The source layer name must be unique for the native row association.")
-        if any(item.position == position + 1 and [u.id for u in item.output_usages] == ["output_resolution"]
-               and list(item.presets) == ["Crop"] for item in layers):
+        if any(item.position == position + 1 and list(item.presets) == ["Crop"]
+               and ([u.id for u in item.output_usages] == ["output_resolution"]
+                    or (not item.output_usages and {"matrix", "offset", "filtering", "advanced"}.issubset(
+                        {p.identifier for p in item.parameters})))
+               for item in layers):
             raise PreconditionError("crop_already_present", "A native Crop already follows this source. Use sampler_crop_get/set on it instead of adding another.")
 
         def preflight():

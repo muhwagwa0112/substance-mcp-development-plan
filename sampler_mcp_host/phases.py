@@ -17,9 +17,22 @@ _WORDS = re.compile(r"^[A-Za-z0-9_.-]{1,100}$")
 
 
 def configure(root):
-    """Loader supplies its own fixed directory, never a client-supplied path."""
+    """Loader supplies its own fixed directory, never a client-supplied path.
+
+    Avoid writing rotating logs directly inside Sampler's watched plugins folder
+    (Sampler 6.1.0's PluginManager watches the plugin directory and triggers
+    reloadPlugin on log rotation). Route plugin-folder installs to the private
+    per-user local state directory instead.
+    """
     global _root
-    _root = Path(root).resolve()
+    resolved = Path(root).resolve()
+    if any(part.casefold() == "plugins" for part in resolved.parts):
+        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
+        log_dir = Path(base) / "SubstanceSamplerMCPNext" / "logs"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        _root = log_dir.resolve()
+    else:
+        _root = resolved
 
 
 def log_path():

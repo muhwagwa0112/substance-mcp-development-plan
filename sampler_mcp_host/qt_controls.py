@@ -281,7 +281,8 @@ class QtControls:
         navigation = self.project_navigation(record)
         if navigation is not None:
             from PySide6.QtCore import QCoreApplication
-            if QCoreApplication.applicationVersion() in ("6.0.4", "6.0.4.0"):
+            from .host_versions import UNSAFE_QUICKSTART_TAB_VERSIONS
+            if QCoreApplication.applicationVersion() in UNSAFE_QUICKSTART_TAB_VERSIONS:
                 raise PreconditionError("project_navigation_native_unsafe",
                     "Sampler 6.0.4 crashed after QuickStart tab input through both QTest and posted Qt mouse events. "
                     "Use the actual Windows UI to select this tab, then observe its name/folder/Create controls. No event was queued.",
@@ -448,7 +449,8 @@ class QtControls:
                 dispatch_mode="qtest"):
         from PySide6.QtCore import QTimer, QPointF, Qt, QCoreApplication
         from PySide6.QtGui import QInputMethodEvent, QKeySequence
-        from PySide6.QtTest import QTest
+        from .qt_input import qtest as _qtest
+        QTest = _qtest()
         # Internal domain option only. The external control tools expose no
         # arbitrary mouse button or event name argument.
         button = {"left": Qt.MouseButton.LeftButton, "right": Qt.MouseButton.RightButton}[mouse_button]

@@ -3,8 +3,11 @@ from substance_mcp_common.errors import PreconditionError
 from .native import enum_name
 
 
+from .host_versions import LAYER_MOVE_UI_VERSIONS
+
+
 class LayerMoveUIService:
-    SUPPORTED_VERSIONS = ("6.0.4", "6.0.4.0")
+    SUPPORTED_VERSIONS = LAYER_MOVE_UI_VERSIONS
 
     def __init__(self, adapter):
         self.a = adapter

@@ -903,7 +903,8 @@ def capture(uid, channel, resolution, path, *, stack=None, bit_depth=None,
     if any(file.exists() for file in expected):
         raise PainterError("raster_path_not_private", "Native raster evidence must use fresh private files.")
 
-    root = stack.material().name + ("/" + stack.name() if stack.name() else "")
+    from ..codec import texture_set_name
+    root = texture_set_name(stack.material()) + ("/" + stack.name() if stack.name() else "")
     # Group export presets by tile resolution so mixed UDIM resolutions (e.g. 4K + 2K) export cleanly at native resolution!
     export_presets = []
     export_list = []

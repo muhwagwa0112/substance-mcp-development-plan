@@ -40,7 +40,8 @@ def _selected():
     if len(names) != 1:
         raise PainterError("skew_selection_unconfirmed", "Select exactly one native Baking texture set.")
     name = names.pop()
-    matches = [ts for ts in textureset.all_texture_sets() if ts.name() == name]
+    from ..codec import texture_set_name
+    matches = [ts for ts in textureset.all_texture_sets() if texture_set_name(ts) == name]
     if len(matches) != 1:
         raise PainterError("skew_selection_unconfirmed", "Native selection does not identify one texture set.")
     return matches[0]
@@ -78,9 +79,11 @@ def target(ctx, value):
         raise PreconditionError("skew_stack_unconfirmed", "The active stack is not the observed native skew map.")
     from substance_painter import layerstack
     nodes = layerstack.get_root_layer_nodes(stack)
-    if len(nodes) != 1 or not isinstance(nodes[0], layerstack.PaintLayerNode) or nodes[0].get_name() != "skew_paint_layer":
+    paint_nodes = [n for n in nodes if isinstance(n, layerstack.PaintLayerNode) and n.get_name() == "skew_paint_layer"]
+    other_nodes = [n for n in nodes if n not in paint_nodes]
+    if len(paint_nodes) != 1 or any(not isinstance(n, layerstack.FillLayerNode) or n.get_name() != "" for n in other_nodes):
         raise PreconditionError("skew_layer_unconfirmed", "Expected the native skew paint layer in its dedicated stack.")
-    return ts, nodes[0]
+    return ts, paint_nodes[0]
 
 
 class RebakeWatch:
@@ -110,7 +113,8 @@ class RebakeWatch:
         self.token = evt.stop_source
         self.native_status = None
         try:
-            if self.ctx.document_id != self.job.document or target(self.ctx, self.ts.name())[0].material_id != self.ts.material_id:
+            from ..codec import texture_set_name
+            if self.ctx.document_id != self.job.document or target(self.ctx, texture_set_name(self.ts))[0].material_id != self.ts.material_id:
                 self.invalid = "Skew context changed at native bake start."
         except Exception as exc:
             self.invalid = str(exc)

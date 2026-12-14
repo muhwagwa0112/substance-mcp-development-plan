@@ -40,4 +40,4 @@ for _tool in TOOLS:
         "painter_layer_context_menu", "painter_ui_welcome_dismiss",
         "painter_viewport_display_status", "painter_viewport_display_set",
     }:
-        _tool["host_versions"] = ["12.1.5"]
+        _tool["host_versions"] = ["12.1.5", "12.2.1"]

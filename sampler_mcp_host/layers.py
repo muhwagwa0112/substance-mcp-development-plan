@@ -119,10 +119,11 @@ class LayerService:
     def insert_native(self, asset, kind, resource, position, insert_above, blend=None):
         if kind == "filter" and resource.name == "Auto Tiling":
             from PySide6.QtCore import QCoreApplication
-            if QCoreApplication.instance().applicationVersion() in ("6.0.4", "6.0.4.0"):
+            from .host_versions import UNSAFE_AUTO_TILING_INSERT_VERSIONS
+            if QCoreApplication.instance().applicationVersion() in UNSAFE_AUTO_TILING_INSERT_VERSIONS:
                 raise PreconditionError(
                     "native_auto_tiling_insert_unavailable",
-                    "In Sampler 6.0.4 this catalog entry produced an unavailable layer and stalled the bridge. Use the native Auto Tiling UI; no insert was attempted.",
+                    "In this Sampler version, Auto Tiling catalog insertion is guarded because it produced an unavailable layer and stalled the bridge. Use the native Auto Tiling UI; no insert was attempted.",
                 )
         layers = self.a.refs.observe_stack(asset)
         if position > max(0, len(layers) - 1):
@@ -148,19 +149,20 @@ class LayerService:
 
     def remove(self, ctx, args):
         from PySide6.QtCore import QCoreApplication
+        from .host_versions import LAYER_REMOVE_INVERTED_VERSIONS, LAYER_REMOVE_VERSIONS
         record = self.resolve(ctx, args["layer"])
         version = QCoreApplication.instance().applicationVersion()
-        if version not in ("6.0.4", "6.0.4.0"):
-            raise PreconditionError("layer_remove_index_unprobed", "The native removal index direction was observed only in Sampler 6.0.4.")
+        if version not in LAYER_REMOVE_VERSIONS:
+            raise PreconditionError("layer_remove_index_unprobed", f"The native removal index direction has not been probed in Sampler {version}.")
         layers = sorted(self.a.refs.observe_stack(record.asset), key=lambda item: item.position)
         if [item.position for item in layers] != list(range(len(layers))):
             raise PreconditionError("layer_remove_positions", "Removal requires a consecutive native layer stack.")
         _require_unambiguous_target(layers, record.native)
         position = record.native.position
         # Live 6.0.4 remove_layer(4) removed the bottom of a five-layer
-        # stack, although Layer.position and get_layers() both start there.
-        # remove_layer's index follows the UI's top-to-bottom order instead.
-        native_index = len(layers) - 1 - position
+        # stack (top-to-bottom UI order). Live 6.1.0.0 fixed remove_layer()
+        # to use bottom-to-top position order directly.
+        native_index = (len(layers) - 1 - position) if version in LAYER_REMOVE_INVERTED_VERSIONS else position
         expected = [structural_signature(item) for item in layers if item.position != position]
         self.a.invalidate_project_assets("layer_remove")
         try:

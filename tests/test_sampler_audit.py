@@ -1802,8 +1802,19 @@ def test_sam_a04_s03_parameters_units_resolution_and_evidence_layers(sampler_env
     assert cb_scope["evidence_layers"]["render_pixel_parity_verified"] is False
     assert cb_scope["evidence_layers"]["save_reopen_verified"] is False
 
-    # Version profile is strictly NOT widened beyond 6.0.4!
-    env.app._version = "6.1.0"
+    # Live-verified Sampler 6.1.0 / 6.1.0.0 profile is allowed (including 6.1.0.0 empty output_usages),
+    # while unprobed versions (e.g. 6.2.0 / 6.9.0) remain strictly rejected before any mutation!
+    env.app._version = "6.1.0.0"
+    tiling_layer.output_usages = []
+    crop_layer.output_usages = []
+    assert env.dispatch("sampler_tiling_get", {"layer": t_lref})["status"] == "success"
+    assert env.dispatch("sampler_crop_get", {"layer": c_lref})["status"] == "success"
+    # Even on 6.1.0.0, ImageAutoTiling (has scan1) and legacy Crop (missing matrix/offset) stay rejected!
+    tiling_layer.parameters.append(FakeParameter("scan1", FakeType.float, 0.0))
+    assert env.dispatch("sampler_tiling_get", {"layer": t_lref})["error"]["code"] == "tiling_parameter_profile"
+    tiling_layer.parameters.pop()
+
+    env.app._version = "6.2.0"
     t_unprobed = env.dispatch("sampler_tiling_get", {"layer": t_lref})
     assert t_unprobed["status"] == "error"
     assert t_unprobed["error"]["code"] == "tiling_host_version_unprobed"
@@ -1980,14 +1991,106 @@ def test_sam_a06_s08_reference_ambiguity_and_ui_version_gates(sampler_env):
         env.adapter.refs.validate(l_rec, "sampler_layer")
     assert l_amb.value.code == "reference_ambiguous"
 
-    # 4. S08: Version-specific Qt UI routes refuse unprobed host versions BEFORE clicking/dispatching!
-    env.app._version = "6.2.0"
-    with pytest.raises(PreconditionError) as pc_err:
-        env.adapter.ui.project_creation.begin(env.ctx, {"control": {}, "name": "P", "path": str(env.tmp_path)})
-    assert pc_err.value.code == "project_creation_ui_version_unprobed"
+    # 4. S08: Version-specific Qt UI routes refuse unprobed/unverified host versions BEFORE clicking/dispatching!
+    for ver in ("6.1.0.0", "6.2.0"):
+        env.app._version = ver
+        with pytest.raises(PreconditionError) as pc_err:
+            env.adapter.ui.project_creation.begin(env.ctx, {"control": {}, "name": "P", "path": str(env.tmp_path)})
+        assert pc_err.value.code == "project_creation_ui_version_unprobed"
 
-    with pytest.raises(PreconditionError) as lm_err:
-        env.adapter.ui.layer_move.move(env.ctx, {
-            "source_layer": {}, "anchor_layer": {}, "source_control": {}, "target_control": {}, "relation": "above",
-        })
-    assert lm_err.value.code == "layer_move_ui_version_unprobed"
+        with pytest.raises(PreconditionError) as lm_err:
+            env.adapter.ui.layer_move.move(env.ctx, {
+                "source_layer": {}, "anchor_layer": {}, "source_control": {}, "target_control": {}, "relation": "above",
+            })
+        assert lm_err.value.code == "layer_move_ui_version_unprobed"
+
+
+def test_sampler_6_1_0_direct_layer_remove_qt_fallback_and_snapshot(sampler_env, tmp_path, monkeypatch):
+    """Verify Sampler 6.1.0.0 adaptations: direct bottom-to-top remove_layer, QtGui input fallback,
+    RequestSnapshot Qt-pumping getter clearing, and plugin-external phase log routing."""
+    from sampler_mcp_host import phases, qt_input
+    from sampler_mcp_host.request_snapshot import RequestSnapshot
+
+    env = sampler_env
+
+    # 1. Sampler 6.1.0.0 uses direct bottom-to-top remove_layer(position) (live-verified on 6.1.0.0).
+    class DirectRemoveAsset(FakeAsset):
+        def remove_layer(self, native_index):
+            sorted_layers = sorted(self._layers, key=lambda x: x.position)
+            remaining = [l for l in sorted_layers if l.position != native_index]
+            for idx, l in enumerate(remaining):
+                l.position = idx
+            self._layers = remaining
+
+    env.app._version = "6.1.0.0"
+    a610 = DirectRemoveAsset("Mat610", layers=[
+        FakeLayer("Plaster", 0, FakeLayerType.layer_material),
+        FakeLayer("Blur", 1, FakeLayerType.layer_filter, presets=["Blur"]),
+        FakeLayer("Tiling", 2, FakeLayerType.layer_filter, presets=["Tiling"]),
+        FakeLayer("Clone Stamp", 3, FakeLayerType.layer_filter, presets=["Clone Stamp"]),
+    ])
+    env.api.assets.append(a610)
+    aref = next(a["ref"] for a in env.dispatch("sampler_assets_list")["data"] if a["name"] == "Mat610")
+    layers = env.dispatch("sampler_layers_list", {"asset": aref})["data"]
+    blur_ref = next(l["ref"] for l in layers if l["name"] == "Blur")
+    rem = env.dispatch("sampler_layer_remove", {"layer": blur_ref})
+    assert rem["status"] == "success"
+    assert rem["data"]["native_remove_index"] == 1
+    assert [l.name for l in a610._layers] == ["Plaster", "Tiling", "Clone Stamp"]
+
+    # Unprobed 6.2.0 still refuses remove_layer before mutating!
+    env.app._version = "6.2.0"
+    layers_after = env.dispatch("sampler_layers_list", {"asset": aref})["data"]
+    rem_unprobed = env.dispatch("sampler_layer_remove", {"layer": layers_after[1]["ref"]})
+    assert rem_unprobed["status"] == "error"
+    assert rem_unprobed["error"]["code"] == "layer_remove_index_unprobed"
+    assert len(a610._layers) == 3
+
+    # 2. Public create_project remains refused pre-mutation on 6.1.0.0!
+    env.app._version = "6.1.0.0"
+    cr = env.dispatch("sampler_project_create", {"name": "New610", "path": str(tmp_path), "discard_current": True})
+    assert cr["status"] == "error"
+    assert cr["error"]["code"] == "native_project_create_unsafe"
+
+    # 3. qt_input.qtest() transparently falls back to _QtGuiInputFallback when PySide6.QtTest is absent (6.1.0.0).
+    monkeypatch.delitem(sys.modules, "PySide6.QtTest", raising=False)
+    assert qt_input.qtest() is qt_input._QtGuiInputFallback
+
+    # 4. RequestSnapshot on 6.1.0.0 clears cached values on singleShot(0) without fatally poisoning
+    # an uninterrupted request, while nested begin() STILL expires outer scopes immediately!
+    single_shots = []
+    monkeypatch.setattr(sys.modules["PySide6.QtCore"].QTimer, "singleShot", staticmethod(lambda ms, cb: single_shots.append(cb)))
+    snap = RequestSnapshot()
+    env.app._version = "6.1.0.0"
+    s_outer = snap.begin()
+    calls = {"n": 0}
+
+    def fetch():
+        calls["n"] += 1
+        return ["A"]
+
+    assert snap.get("ep1", fetch) == ["A"]
+    assert len(single_shots) == 1
+    single_shots.pop()()  # Simulate Qt pump inside read-only 6.1.0.0 C++ getter
+    assert s_outer.values is None
+    assert s_outer.expired is False
+    assert snap.get("ep1", fetch) == ["A"]
+    assert calls["n"] == 2
+
+    # Nested request/callback STILL expires outer scope fatally!
+    s_nested = snap.begin()
+    assert s_outer.expired is True
+    assert s_outer.reason == "nested_request_or_callback"
+    snap.end(s_nested)
+    with pytest.raises(PreconditionError) as exp_err:
+        snap.get("ep1", fetch)
+    assert exp_err.value.code == "asset_snapshot_turn_expired"
+    snap.end(s_outer)
+
+    # 5. phases.configure routes plugin-folder installs outside Sampler's watched plugins/ directory.
+    fake_local = tmp_path / "localappdata"
+    monkeypatch.setenv("LOCALAPPDATA", str(fake_local))
+    phases.configure(tmp_path / "Documents" / "Adobe" / "plugins" / "MCPNext")
+    assert Path(phases.log_path()).parent == (fake_local / "SubstanceSamplerMCPNext" / "logs").resolve()
+    phases.configure(tmp_path / "non_plugin_dir")
+    assert Path(phases.log_path()).parent == (tmp_path / "non_plugin_dir").resolve()

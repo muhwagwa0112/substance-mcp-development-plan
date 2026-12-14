@@ -27,8 +27,9 @@ class ClonePatchService:
 
     def profile(self, layer):
         from PySide6.QtCore import QCoreApplication
-        if QCoreApplication.instance().applicationVersion() not in ("6.0.4", "6.0.4.0"):
-            raise PreconditionError("clone_patch_host_version_unprobed", "The installed Clone Stamp profile is scoped to Sampler 6.0.4.")
+        from .host_versions import CLONE_PATCH_VERSIONS
+        if QCoreApplication.instance().applicationVersion() not in CLONE_PATCH_VERSIONS:
+            raise PreconditionError("clone_patch_host_version_unprobed", "The installed Clone Stamp profile has not been verified in this Sampler version.")
         if enum_name(layer.native.type) != "layer_filter" or list(layer.native.presets) != ["Clone Stamp"]:
             raise PreconditionError("clone_patch_filter_required", "Use the shipped Clone Stamp filter.")
         params = {}

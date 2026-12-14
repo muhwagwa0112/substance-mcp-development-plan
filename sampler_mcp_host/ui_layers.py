@@ -22,10 +22,10 @@ class LayerUIService:
         self.a.refs.validate(asset, "sampler_asset")
         return witness
 
-    @staticmethod
-    def stack(asset):
-        return [(layer.name, layer.position, enum_name(layer.type), tuple(layer.image_names))
-                for layer in asset.native.get_layers()]
+    def stack(self, asset):
+        with self.a._asset_snapshot.readonly_native_read():
+            return [(layer.name, layer.position, enum_name(layer.type), tuple(layer.image_names))
+                    for layer in asset.native.get_layers()]
 
     def rename(self, ctx, args):
         layer = self.a.layers.resolve(ctx, args["layer"])

@@ -13,6 +13,12 @@ MODULES = ("project", "textureset", "source", "layerstack", "baking", "resource"
            "display", "export", "ui", "properties", "colormanagement", "levels")
 
 
+def texture_set_name(texture_set):
+    """Read TextureSet.name without triggering the deprecated TextureSet.name() call on 12.2+."""
+    raw = texture_set.name
+    return str(raw) if isinstance(raw, str) else str(raw())
+
+
 def native_type(path):
     module, name = path.split(".", 1)
     if module not in MODULES or not name.isidentifier() or name.startswith("_"):

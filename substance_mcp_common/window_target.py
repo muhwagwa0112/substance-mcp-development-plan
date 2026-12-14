@@ -39,14 +39,21 @@ def _native(user, hwnd, pid):
 
 def describe(root):
     user = _api()
-    if root is None or not root.isVisible():
+    if root is None:
         raise PreconditionError("window_capture_unavailable", "The host main window is not visible.")
-    qt_hwnd = int(root.winId())
-    # Designer's SDK QMainWindow can be a child of its native frame. WGC
-    # CreateForWindow requires the real top-level window, still in this PID.
+    top = root.window() if hasattr(root, "window") and callable(root.window) else root
+    target = root if root.isVisible() else (top if top is not None and top.isVisible() else None)
+    if target is None:
+        raise PreconditionError("window_capture_unavailable", "The host main window is not visible.")
+    qt_hwnd = int(target.winId())
+    # Designer's SDK QMainWindow can be a child of its native QStackedWidget frame
+    # (which shows HomeScreen before entering the editor workspace). WGC
+    # CreateForWindow requires the real visible top-level window, still in this PID.
     hwnd = user.GetAncestor(qt_hwnd, 2)  # GA_ROOT, not an arbitrary owner window.
     return {**_native(user, hwnd, os.getpid()), "qt_hwnd": qt_hwnd,
-            "device_pixel_ratio": root.devicePixelRatio(), "scope": "own_main_window"}
+            "device_pixel_ratio": target.devicePixelRatio(),
+            "editor_widget_visible": bool(root.isVisible()),
+            "scope": "own_main_window"}
 
 
 def describe_process(pid):

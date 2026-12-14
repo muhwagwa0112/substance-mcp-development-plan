@@ -192,9 +192,11 @@ def stroke(ctx, args, _skew=None, _stencil_only=False):
             raise ValueError("Native layer evidence uses explicit native_channel_name, not an inferred SDK channel_identifier alias.")
     raster_scope = "composed_stack_channel" if udim_stack is not None and not native_layer_evidence else paint_target.raster_scope
     if dedicated_skew_evidence:
-        if (target != "content" or channel != "blendingMask" or node.has_mask() or node.content_effects()
-                or [root.uid() for root in layerstack.get_root_layer_nodes(stack)] != [node.uid()]):
-            raise PreconditionError("skew_evidence_stack_unsupported", "Dedicated skew evidence requires the single native skew Paint layer, without masks/effects, and its blendingMask channel.")
+        roots = layerstack.get_root_layer_nodes(stack)
+        extra = [r for r in roots if r.uid() != node.uid() and not (isinstance(r, layerstack.FillLayerNode) and r.get_name() == "")]
+        unexpected_mask = node.has_mask() and any(e.get_name() != "skew_protection_mask" for e in node.mask_effects())
+        if target != "content" or channel != "blendingMask" or unexpected_mask or node.content_effects() or extra:
+            raise PreconditionError("skew_evidence_stack_unsupported", "Dedicated skew evidence requires the native skew Paint layer and its blendingMask channel.")
         raster_scope = "dedicated_skew_stack_channel"
     if udim_stack is not None and ((_skew is not None and not dedicated_skew_evidence)
                                   or (target != "content" and not native_layer_evidence)):
@@ -213,7 +215,8 @@ def stroke(ctx, args, _skew=None, _stencil_only=False):
     elif uv_2d_input:
         uv_affine.require(ctx, _viewport("TextureViewer"), stack, mask_target=mask_mapping_target)
     if target == "content" and not native_layer_evidence:
-        catalog = output._js("map_catalog", {"stack_path": [stack.material().name, stack.name()]})
+        from ..codec import texture_set_name
+        catalog = output._js("map_catalog", {"stack_path": [texture_set_name(stack.material()), stack.name()]})
         if channel not in catalog["channels"]:
             raise PainterError("channel_unavailable", "Use a native channel identifier from painter_map_catalog.")
     path = Path(output._path(args["result_path"])) if "result_path" in args else None
@@ -292,11 +295,15 @@ def stroke(ctx, args, _skew=None, _stencil_only=False):
             raise PainterError("selection_changed", "The target layer/" + target + " selection changed during the stroke.")
         if painter_ui.get_current_mode() != required_mode or QApplication.activeModalWidget() or QApplication.activePopupWidget():
             raise PainterError("paint_mode_changed", "Painting mode/input context changed during the stroke.")
-        if _skew is not None and skew.target(ctx, _skew.name())[1].uid() != uid:
+        from ..codec import texture_set_name
+        if _skew is not None and skew.target(ctx, texture_set_name(_skew))[1].uid() != uid:
             raise PainterError("skew_selection_changed", "The native skew painting context changed during the stroke.")
-        if dedicated_skew_evidence and (node.has_mask() or node.content_effects()
-                or [root.uid() for root in layerstack.get_root_layer_nodes(stack)] != [uid]):
-            raise PainterError("skew_evidence_stack_changed", "The dedicated native skew stack gained another layer, mask or effect.")
+        if dedicated_skew_evidence:
+            roots = layerstack.get_root_layer_nodes(stack)
+            extra = [r for r in roots if r.uid() != uid and not (isinstance(r, layerstack.FillLayerNode) and r.get_name() == "")]
+            unexpected_mask = node.has_mask() and any(e.get_name() != "skew_protection_mask" for e in node.mask_effects())
+            if unexpected_mask or node.content_effects() or extra:
+                raise PainterError("skew_evidence_stack_changed", "The dedicated native skew stack gained another layer, mask or effect.")
         if not paint_controls.action(tool).isChecked():
             raise PainterError("paint_tool_changed", "The selected native painting tool changed during the stroke.")
         if polygon_mode is not None and paint_controls.polygon_modes()["current"] != polygon_mode:

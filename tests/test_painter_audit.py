@@ -1207,12 +1207,31 @@ def test_pnt08_p06_host_version_manifest_and_preinput_rejection(painter_env):
         assert caps_1215[op_id]["state"] == "profile_version_match"
         assert caps_1215[op_id]["verified_support"] is False
 
-    # 2. On 12.2.0 and 12.2.1: capabilities report unsupported_host_version AND dispatch rejects pre-input!
-    for ver in ("12.2.0", "12.2.1"):
+    # 1b. On 12.2.1 (nt): live-verified routes match; unverified/failing 12.1.5-only routes stay rejected!
+    state.host_version = "12.2.1"
+    caps_1221 = {op["id"]: op["host_compatibility"] for op in reg.capabilities(ctx, {})["operations"]}
+    for op_id in ("painter_uv_calibrate", "painter_paint_stroke", "painter_paint_raster", "painter_paint_status"):
+        assert caps_1221[op_id]["state"] == "profile_version_match"
+        assert caps_1221[op_id]["supported_versions"] == ["12.1.5", "12.2.1"]
+    for op_id in ("painter_uv_mask_calibrate", "painter_uv_frame", "painter_skew_stroke", "painter_paint_raster_history"):
+        assert caps_1221[op_id]["state"] == "unsupported_host_version"
+        assert caps_1221[op_id]["supported_versions"] == ["12.1.5"]
+    r_mask_1221 = reg.dispatch({
+        "request_id": "mask-1221", "operation": "painter_uv_mask_calibrate",
+        "args": {"node": {"session": "s", "document": "d", "kind": "node", "handle": "h", "revision": 0},
+                 "screen_points": [[10, 60], [100, 60], [10, 200], [100, 200]]},
+        "deadline": time.time() + 30,
+    })
+    assert r_mask_1221["status"] == "error" and r_mask_1221["error"]["code"] == "unsupported_host_version"
+
+    # 2. On unprobed versions (12.2.0 and 12.9.0): capabilities report unsupported_host_version AND dispatch rejects pre-input!
+    for ver in ("12.2.0", "12.9.0"):
         state.host_version = ver
         caps = {op["id"]: op["host_compatibility"] for op in reg.capabilities(ctx, {})["operations"]}
-        for op_id in ("painter_uv_calibrate", "painter_uv_mask_calibrate", "painter_paint_stroke",
-                      "painter_paint_raster", "painter_paint_status", "painter_skew_stroke"):
+        for op_id in ("painter_uv_calibrate", "painter_paint_stroke", "painter_paint_raster", "painter_paint_status"):
+            assert caps[op_id]["state"] == "unsupported_host_version"
+            assert caps[op_id]["supported_versions"] == ["12.1.5", "12.2.1"]
+        for op_id in ("painter_uv_mask_calibrate", "painter_skew_stroke"):
             assert caps[op_id]["state"] == "unsupported_host_version"
             assert caps[op_id]["supported_versions"] == ["12.1.5"]
 
@@ -1232,7 +1251,7 @@ def test_pnt08_p06_host_version_manifest_and_preinput_rejection(painter_env):
         })
         assert r_st["status"] == "error" and r_st["error"]["code"] == "unsupported_host_version"
 
-    assert len(entered) == 0  # Handlers NEVER executed on 12.2.0 or 12.2.1!
+    assert len(entered) == 0  # Handlers NEVER executed on unprobed versions!
 
     # 3. Non-Windows OS profile rejected cleanly
     compat_posix = host_versions.compatibility("12.1.5", "painter_uv_calibrate", current_os="posix")
@@ -1245,14 +1264,14 @@ def test_pnt08_p06_host_version_manifest_and_preinput_rejection(painter_env):
     compat_nd = host_versions.compatibility("12.2.1", "painter_project_info")
     assert compat_nd["state"] == "not_declared" and compat_nd["verified_support"] is False
 
-    # 5. P06: path_warp_limits separates documentation baseline (12.2.0 / 0.3.5) and never claims permanent limit
+    # 5. P06: path_warp_limits separates installed API baseline (12.2.1 / 0.3.8) and never claims permanent limit
     limits = host_versions.path_warp_limits()
     assert len(limits) == 2
     for lim in limits:
         assert lim["permanent_application_limit"] is False
-        assert lim["documentation_baseline"]["host_version"] == "12.2.0"
-        assert lim["documentation_baseline"]["python_api_version"] == "0.3.5"
-        assert lim["observed_ui_profile"] == "12.1.5"
+        assert lim["documentation_baseline"]["host_version"] == "12.2.1"
+        assert lim["documentation_baseline"]["python_api_version"] == "0.3.8"
+        assert "12.2.1" in lim["observed_ui_profiles"]
 
     # 6. P06: preflight key separates installed API version from UI profile version & profile kinds
     pk = host_versions.ui_profile_preflight_key(

@@ -201,7 +201,9 @@ def _grid_job(ctx, args, requested):
                 if linked and "rows" in requested and "columns" in requested and requested["rows"] != requested["columns"]:
                     raise ValueError("Unlink the grid divisions before requesting unequal rows and columns.")
                 for name, value in requested.items():
-                    if before[name] != value and not before["controls"][name]["enabled"]:
+                    if name == "columns" and before["linked"] and requested.get("linked") is False:
+                        pass  # Unlinking first enables columns; step() re-verifies enabled after toggling linked.
+                    elif before[name] != value and not before["controls"][name]["enabled"]:
                         raise PreconditionError("warp_control_disabled", "Painter has disabled the Warp control: " + name)
                     if name in ("rows", "columns") and not before["controls"][name]["minimum"] <= value <= before["controls"][name]["maximum"]:
                         raise ValueError("Warp divisions are outside the native editor range.")

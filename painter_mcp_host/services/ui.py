@@ -10,12 +10,11 @@ from PySide6.QtGui import QAction, QColor, QKeySequence, QContextMenuEvent
 from PySide6.QtCore import (QObject, QMetaMethod, QMetaObject, QAbstractItemModel, QPoint, QPointF,
                             QRect, QRectF, QSize, QSizeF, Qt, QTimer, QUrl, QModelIndex)
 from PySide6.QtWidgets import QWidget, QApplication, QMenu, QAbstractItemView
-from substance_painter import ui
+from substance_painter import application, ui
 from painter_mcp_contract.ui import TOOLS
 from ..errors import PainterError
 from ..host_versions import require_supported, version_requirement
 
-_LAYER_VERSION = "12.1.5"
 _LAYER_CLASS = "Alg::LayersStackView"
 _LAYER_LIST_CLASS = "Alg::ListView"
 _LAYER_UPDATE_SLOT = "updateContextMenuActions()"
@@ -391,7 +390,7 @@ def layer_discover(ctx, args):
     stack = textureset.get_active_stack()
     selected = layerstack.get_selected_nodes(stack)
     slots = {signature: _public_slot(view, signature) for signature in (_LAYER_UPDATE_SLOT, _LAYER_MENU_SLOT)}
-    return {"host_version": _LAYER_VERSION, "read_only": True, "mode": ctx.encode(ui.get_current_mode()),
+    return {"host_version": application.version(), "read_only": True, "mode": ctx.encode(ui.get_current_mode()),
             "scope": {"view": _object_info(ctx, view), "list_view": _object_info(ctx, list_view)},
             "native_selection": [{"uid": node.uid(), "ref": ctx.refs.put(node, "node", key=node.uid())}
                                  for node in selected[:64]],
@@ -525,7 +524,7 @@ def welcome_dismiss(ctx, args):
     if (dialog.objectName() != "WelcomeScreen"
             or dialog.metaObject().className() != "Alg::WelcomeScreen"
             or not isinstance(dialog, QDialog) or QApplication.activeModalWidget() is not dialog):
-        raise PainterError("welcome_dialog_mismatch", "The target must be the observed active Painter 12.1.5 WelcomeScreen dialog.")
+        raise PainterError("welcome_dialog_mismatch", "The target must be the observed active Painter WelcomeScreen dialog.")
     dialog.reject()
     closed = not shiboken6.isValid(dialog) or not dialog.isVisible()
     if not closed or QApplication.activeModalWidget() is dialog:

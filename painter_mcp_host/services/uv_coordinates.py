@@ -317,10 +317,11 @@ def record_calibration(ctx, viewport, stack, mesh_sha256, mapping, before, after
     expected_tiles = [list(tile) for tile in key[4]]
     if any([item["uv_tile"] for item in info.get("tiles", [])] != expected_tiles for info in (before_info, after_info)):
         raise PainterError("uv_frame_calibration_tiles_changed", "Calibration raster tiles do not match the native stack tile identities.")
-    stride = 512 * 512 * 4
-    if len(before) != stride * len(expected_tiles) or len(after) != len(before):
-        raise PainterError("uv_frame_calibration_raster_invalid", "Decoded tile byte counts do not match the calibration layout.")
-    changed = [i // 4 for i in range(0, len(before), 4) if before[i:i + 4] != after[i:i + 4]]
+    from . import uv_affine
+    try:
+        changed = uv_affine.changed_pixel_indices(before, after, before_info, after_info, 512, 512, expected_tiles)
+    except PainterError as exc:
+        raise PainterError("uv_frame_calibration_raster_invalid", "Decoded tile byte counts do not match the calibration layout.") from exc
     require_calibration_points([point["uv"] for point in points])
     if not 3 * len(points) <= len(changed) <= 128 * len(points):
         raise PainterError("uv_frame_calibration_dot_required", "Calibration requires one small native changed dot for every requested UV point.")

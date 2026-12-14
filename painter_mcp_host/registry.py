@@ -41,7 +41,7 @@ class Registry:
         self.evidence_records = {}
         self.outcomes = collections.deque(maxlen=100)
         core_handler_map = {
-            "painter_status": lambda c, a: c.status(),
+            "painter_status": lambda c, a: (c.sync_document(), c.status())[1],
             "painter_capabilities": self.capabilities,
             "painter_types": lambda c, a: codec.describe(a.get("module"), a.get("name")),
             "painter_job_get": lambda c, a: c.jobs.get(a["job_id"]).snapshot(),

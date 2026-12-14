@@ -191,8 +191,9 @@ def _texture_set(ctx, value):
 
 
 def _ts_ref(ctx, texture_set):
+    from ..codec import texture_set_name
     return {"ref": ctx.refs.put(texture_set, "texture_set", key=texture_set.material_id),
-            "name": texture_set.name()}
+            "name": texture_set_name(texture_set)}
 
 
 def _record(ctx, value, current=None, allowed=None):
@@ -1221,7 +1222,8 @@ def _bake_start(ctx, args):
     ctx.bump()
     data = _selection_data(ctx, parameters)
     # Jobs retain snapshots across revisions; store identity without a stale ref.
-    data["texture_set"] = texture_set.name()
+    from ..codec import texture_set_name
+    data["texture_set"] = texture_set_name(texture_set)
     operation = _BakeOperation(ctx, data, texture_set, maps)
     operation.job.start()
     try:

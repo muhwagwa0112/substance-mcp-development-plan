@@ -287,13 +287,14 @@ class ProjectService:
     @staticmethod
     def _check_public_creation_version():
         from PySide6.QtCore import QCoreApplication
+        from .host_versions import UNSAFE_PUBLIC_CREATE_PROJECT_VERSIONS
         app = QCoreApplication.instance()
         version = app.applicationVersion() if app else None
-        if version in ("6.0.4", "6.0.4.0"):
+        if version in UNSAFE_PUBLIC_CREATE_PROJECT_VERSIONS:
             raise PreconditionError(
                 "native_project_create_unsafe",
-                "Sampler 6.0.4 public create_project produced an invalid empty document from Home and later crashed. "
-                "Creation and header-only recovery are refused before preservation or mutation. "
+                f"Sampler {version} public create_project does not produce a confirmed active saved document from Home "
+                "(and crashed in 6.0.4). Creation and header-only recovery are refused before preservation or mutation. "
                 "Use native File > New Project > Custom Project, then complete New Material > Adobe Standard Material > Create "
                 "and confirm the saved SSA and active project path.",
                 {

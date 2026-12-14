@@ -232,7 +232,7 @@ class Adapter:
         self.require_sdk_thread()
         from .startup import note_native_probe
         note_native_probe()
-        with phases.native_call("get_project_path"):
+        with self._asset_snapshot.readonly_native_read(), phases.native_call("get_project_path"):
             path = self.api.get_project_path() or ""
         if self.document_state.observe_path(path):
             self.invalidate_project_assets("observed_document_replacement")
@@ -300,7 +300,7 @@ class Adapter:
     def adopt_path(self):
         # Do not route a successful save-as through observe_path: it changes a
         # saved filename, not the underlying native document.
-        with phases.native_call("get_project_path"):
+        with self._asset_snapshot.readonly_native_read(), phases.native_call("get_project_path"):
             path = self.api.get_project_path() or ""
         self.document_state.adopt_saved_path(path)
 
@@ -323,6 +323,14 @@ class Adapter:
     def document_key(self):
         if self._transport_initializing:
             return self.document_state.epoch
+        if self._asset_vector_inflight and self._request_operations and self._request_operations[-1] in {
+            "sampler_job_get", "sampler_job_list", "sampler_job_cancel",
+            "sampler_request_get", "sampler_diagnostics", "sampler_capabilities",
+        }:
+            # Sampler 6.1.0.0's get_project_assets() pumps Qt internally; pure
+            # control/status polling must read in-memory state without re-entering
+            # the native SDK via get_project_path().
+            return self.document_state.epoch
         self.read_project_path()
         # No public persistent project UUID exists. This epoch is stable across
         # our save_as, changes on replacement and on observed external path change.
@@ -333,22 +341,27 @@ class Adapter:
             return []
         if ((self._asset_read_requires_reopen or self.document_state.replacement_uncertain)
                 and self._request_operations
-                and self._request_operations[-1] in {"sampler_project_open", "sampler_project_create",
+                and self._request_operations[-1] in {"sampler_status", "sampler_window_target",
+                    "sampler_diagnostics", "sampler_capabilities", "sampler_ui_observe",
+                    "sampler_ui_focus", "sampler_project_confirm_open",
+                    "sampler_project_open", "sampler_project_create",
                     "sampler_bridge_reload", "sampler_ui_activate", "sampler_ui_dismiss",
                     "sampler_ui_project_begin", "sampler_ui_project_material_model", "sampler_ui_project_finish"}):
-            # The explicit recovery open still enforces idle/preservation and
-            # document epoch guards; it must not enumerate the unsafe old asset
-            # vector before replacing it. All asset operations remain refused.
+            # Diagnostic/recovery/open requests still enforce idle/preservation and
+            # document epoch guards; they must not enumerate the unsafe old asset
+            # vector before confirmation or replacement. All asset operations remain refused.
             return {"native_asset_readback": "requires_document_confirmation", "epoch": self.document_state.epoch}
         result = []
         active_name = self.assets.active_name() if self._project_known else ""
-        for native in self.project_assets():
-            asset = self.refs.asset(native)
-            layers = self.refs.observe_stack(asset)
-            with phases.native_call("fingerprint_asset_properties"):
-                result.append({"token": asset.token, "name": native.name, "resolution": self.assets.resolution(native, active_name),
-                               "model": enum_name(native.material_model), "generation": asset.generation,
-                               "layers": [{"name": layer.name, "position": layer.position, "type": enum_name(layer.type)} for layer in layers]})
+        assets = self.project_assets()
+        with self._asset_snapshot.readonly_native_read():
+            for native in assets:
+                asset = self.refs.asset(native)
+                layers = self.refs.observe_stack(asset)
+                with phases.native_call("fingerprint_asset_properties"):
+                    result.append({"token": asset.token, "name": native.name, "resolution": self.assets.resolution(native, active_name),
+                                   "model": enum_name(native.material_model), "generation": asset.generation,
+                                   "layers": [{"name": layer.name, "position": layer.position, "type": enum_name(layer.type)} for layer in layers]})
         return result
 
     def validate_reference(self, record, kind):

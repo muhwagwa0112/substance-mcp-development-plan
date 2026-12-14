@@ -25,12 +25,17 @@ class TilingService:
 
     def profile(self, layer):
         from PySide6.QtCore import QCoreApplication
-        if QCoreApplication.instance().applicationVersion() not in ("6.0.4", "6.0.4.0"):
-            raise PreconditionError("tiling_host_version_unprobed", "The Tiling profile was observed only in Sampler 6.0.4.")
+        from .host_versions import TILING_VERSIONS, VERIFIED_6_1_0
+        version = QCoreApplication.instance().applicationVersion()
+        if version not in TILING_VERSIONS:
+            raise PreconditionError("tiling_host_version_unprobed", "The Tiling profile has not been verified in this Sampler version.")
         native = layer.native
         outputs = {usage.id for usage in native.output_usages}
-        if (enum_name(native.type) != "layer_filter" or list(native.presets) != ["Tiling"]
-                or not {"basecolor", "normal", "height"}.issubset(outputs)):
+        # Sampler 6.1.0.0 returns an empty Layer.output_usages list on all layers;
+        # require basecolor/normal/height whenever outputs are populated, and on 6.1.0
+        # rely additionally on the exact 7-parameter signature & non-ImageAutoTiling guard.
+        outputs_ok = {"basecolor", "normal", "height"}.issubset(outputs) or (version in VERIFIED_6_1_0 and not outputs)
+        if enum_name(native.type) != "layer_filter" or list(native.presets) != ["Tiling"] or not outputs_ok:
             raise PreconditionError("native_tiling_required", "Use the shipped Tiling filter with basecolor, normal and height outputs, not ImageAutoTiling.")
         params = {}
         for parameter in self.a.parameters.parameters(native, "layer"):

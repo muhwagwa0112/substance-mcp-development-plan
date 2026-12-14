@@ -4,8 +4,11 @@ from substance_mcp_common.errors import PreconditionError
 from .ui_export import ExportUIService, export_items
 
 
+from .host_versions import PROJECT_CREATION_UI_VERSIONS
+
+
 class ProjectCreationUIService:
-    SUPPORTED_VERSIONS = ("6.0.4", "6.0.4.0")
+    SUPPORTED_VERSIONS = PROJECT_CREATION_UI_VERSIONS
 
     def __init__(self, adapter):
         self.a = adapter

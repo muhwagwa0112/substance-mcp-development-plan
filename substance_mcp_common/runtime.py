@@ -346,15 +346,18 @@ class Registry:
 
     def window_target(self, ctx, args):
         from .window_target import describe
+        idle = not bool(ctx.jobs.active() or ctx.adapter.status().get("busy"))
+        ctx.sync_document(fingerprint=idle)
+        witness = ctx.content_witness() if idle else None
+        # Obtain the Qt window wrapper AFTER sync_document/content_witness so any
+        # internal topLevelWindows() scan during status/UI observation cannot
+        # invalidate PySide6's borrowed QQuickWindow wrapper before describe(root).
         if ctx.product == "designer":
             root = ctx.adapter.qt_window()
         elif ctx.product == "sampler":
             root = ctx.adapter.ui.main_window()
         else:
             raise PreconditionError("window_capture_unavailable", "The host has no fixed main-window provider.")
-        idle = not bool(ctx.jobs.active() or ctx.adapter.status().get("busy"))
-        ctx.sync_document(fingerprint=idle)
-        witness = ctx.content_witness() if idle else None
         return {
             **describe(root),
             "session": ctx.session_id,

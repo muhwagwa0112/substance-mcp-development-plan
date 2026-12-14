@@ -49,14 +49,72 @@ def screen_points(points, viewport):
         raise ValueError("The first three observed points must span at least one percent of the viewport double-area.")
 
 
-def changed_dot(before, after, info, expected_tiles, *, raster_scope="composed_stack_channel"):
-    stride = RESOLUTION * RESOLUTION * 4
+def _tile_layout(info, expected_tiles, width, height):
+    tiles = info.get("tiles") or []
+    if [x["uv_tile"] for x in tiles] != expected_tiles:
+        raise PainterError("uv_affine_raster_invalid", "Native tile identities, resolution or decoded byte layout changed.")
+    layout = []
+    for item in tiles:
+        ch = int(item.get("channels") or 4)
+        bd = int(item.get("bit_depth") or (16 if item.get("sample_type") == "uint16" else 8))
+        if ch not in (1, 2, 3, 4) or bd not in (8, 16):
+            raise PainterError("uv_affine_raster_invalid", "Unsupported canonical pixel layout for UV calibration.")
+        bpp = ch * (bd // 8)
+        layout.append((ch, bd, bpp, width * height * bpp))
+    return layout
+
+
+def changed_pixel_indices(before, after, before_info, after_info, width, height, expected_tiles):
+    """Compare canonical multi-tile rasters preserving 1/2/3/4 channels and 8/16-bit precision."""
+    b_info = before_info if before_info is not None else after_info
+    b_layout = _tile_layout(b_info, expected_tiles, width, height)
+    a_layout = _tile_layout(after_info, expected_tiles, width, height)
+    if len(before) != sum(x[3] for x in b_layout) or len(after) != sum(x[3] for x in a_layout):
+        raise PainterError("uv_affine_raster_invalid", "Native tile identities, resolution or decoded byte layout changed.")
+    pixels_per_tile = width * height
+    changed = []
+    b_off = a_off = 0
+    for t_idx, ((b_ch, b_bd, b_bpp, b_len), (a_ch, a_bd, a_bpp, a_len)) in enumerate(zip(b_layout, a_layout)):
+        b_slice = memoryview(before)[b_off:b_off + b_len]
+        a_slice = memoryview(after)[a_off:a_off + a_len]
+        b_off += b_len
+        a_off += a_len
+        base_px = t_idx * pixels_per_tile
+        if b_slice == a_slice and b_ch == a_ch and b_bd == a_bd:
+            continue
+        if b_ch == a_ch and b_bd == a_bd:
+            bpp = b_bpp
+            b_bytes = bytes(b_slice)
+            a_bytes = bytes(a_slice)
+            for p in range(pixels_per_tile):
+                o = p * bpp
+                if b_bytes[o:o + bpp] != a_bytes[o:o + bpp]:
+                    changed.append(base_px + p)
+        elif b_bd == a_bd and {b_ch, a_ch} in ({3, 4}, {1, 2}):
+            # Compare RGB vs RGBA (or L vs LA) with opaque default alpha so opaque channel stripping is lossless.
+            opaque = b"\xff" if b_bd == 8 else b"\xff\xff"
+            b_bytes = bytes(b_slice)
+            a_bytes = bytes(a_slice)
+            for p in range(pixels_per_tile):
+                bp = b_bytes[p * b_bpp:(p + 1) * b_bpp]
+                ap = a_bytes[p * a_bpp:(p + 1) * a_bpp]
+                if b_ch < a_ch:
+                    bp = bp + opaque
+                else:
+                    ap = ap + opaque
+                if bp != ap:
+                    changed.append(base_px + p)
+        else:
+            raise PainterError("uv_affine_raster_invalid", "Native tile channel count or bit depth changed incompatibly.")
+    return changed
+
+
+def changed_dot(before, after, info, expected_tiles, *, raster_scope="composed_stack_channel", before_info=None):
     if (raster_scope not in {"composed_stack_channel", "composed_layer_mask", "layer_mask"}
             or info.get("raster_scope") != raster_scope or info.get("width") != RESOLUTION
-            or info.get("height") != RESOLUTION or [x["uv_tile"] for x in info.get("tiles", [])] != expected_tiles
-            or len(before) != stride * len(expected_tiles) or len(after) != len(before)):
+            or info.get("height") != RESOLUTION):
         raise PainterError("uv_affine_raster_invalid", "Native tile identities, resolution or decoded byte layout changed.")
-    changed = [i // 4 for i in range(0, len(before), 4) if before[i:i+4] != after[i:i+4]]
+    changed = changed_pixel_indices(before, after, before_info, info, RESOLUTION, RESOLUTION, expected_tiles)
     if not 3 <= len(changed) <= 128:
         raise PainterError("uv_affine_dot_unmeasurable", "A probe must change 3..128 decoded pixels in exactly one compact native component.", {"changed_pixels": len(changed)})
     pixels = {(p // (RESOLUTION*RESOLUTION), p % RESOLUTION, (p // RESOLUTION) % RESOLUTION) for p in changed}

@@ -590,3 +590,61 @@ def test_sat_validation_and_artifact_publish(tmp_path):
     # mat_base.png was rolled back, external mat_rough.png was preserved untouched!
     assert not (out_dir / "mat_base.png").exists()
     assert inspect_image_header(out_dir / "mat_rough.png")["width"] == 8
+
+
+def test_window_target_describe_falls_back_to_visible_top_level_window(monkeypatch):
+    from substance_mcp_common import window_target
+
+    class FakeUser:
+        def GetAncestor(self, hwnd, flag):
+            assert flag == 2
+            return hwnd + 100
+
+    class FakeWidget:
+        def __init__(self, visible, hwnd, dpr=1.0, top=None):
+            self._visible = visible
+            self._hwnd = hwnd
+            self._dpr = dpr
+            self._top = top
+
+        def isVisible(self):
+            return self._visible
+
+        def winId(self):
+            return self._hwnd
+
+        def devicePixelRatio(self):
+            return self._dpr
+
+        def window(self):
+            return self._top if self._top is not None else self
+
+    monkeypatch.setattr(window_target, "_api", lambda: FakeUser())
+    monkeypatch.setattr(
+        window_target,
+        "_native",
+        lambda user, hwnd, pid: {"hwnd": hwnd, "pid": pid, "window_bounds": [0, 0, 1920, 1080]},
+    )
+
+    # Designer 16.1.0 HomeScreen case: SDK main window is hidden (page 1 of QStackedWidget)
+    # while its owning top-level QStackedWidget (page 0 HomeScreen) is visible.
+    top_stack = FakeWidget(visible=True, hwnd=42, dpr=1.25)
+    hidden_editor = FakeWidget(visible=False, hwnd=99, dpr=1.0, top=top_stack)
+    res_home = window_target.describe(hidden_editor)
+    assert res_home["qt_hwnd"] == 42
+    assert res_home["hwnd"] == 142
+    assert res_home["editor_widget_visible"] is False
+    assert res_home["device_pixel_ratio"] == 1.25
+
+    # Editor workspace case: SDK main window itself is visible.
+    visible_editor = FakeWidget(visible=True, hwnd=99, dpr=1.5, top=top_stack)
+    res_ed = window_target.describe(visible_editor)
+    assert res_ed["qt_hwnd"] == 99
+    assert res_ed["hwnd"] == 199
+    assert res_ed["editor_widget_visible"] is True
+
+    # Both hidden -> still fails cleanly with window_capture_unavailable.
+    hidden_both = FakeWidget(visible=False, hwnd=1, top=FakeWidget(visible=False, hwnd=2))
+    with pytest.raises(PreconditionError) as err:
+        window_target.describe(hidden_both)
+    assert err.value.code == "window_capture_unavailable"

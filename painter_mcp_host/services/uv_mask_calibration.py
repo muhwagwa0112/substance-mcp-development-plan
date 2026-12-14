@@ -195,7 +195,7 @@ def calibrate(ctx, args, viewport):
 
     def read_dot(raw, info):
         paint_layer_raster.require_same_maps(state["current"], state["current_info"], raw, info)
-        dot = uv_affine.changed_dot(state["current"], raw, info, tiles, raster_scope="composed_layer_mask")
+        dot = uv_affine.changed_dot(state["current"], raw, info, tiles, raster_scope="composed_layer_mask", before_info=state["current_info"])
         state["current"], state["current_info"] = raw, info
         if any(math.dist(dot["uv"], old["uv"]) < 4/uv_affine.RESOLUTION for old in state["samples"]):
             raise PainterError("uv_mask_probe_overlap", "The native Mask dots do not identify separate UV observations.")

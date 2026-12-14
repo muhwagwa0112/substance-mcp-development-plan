@@ -193,7 +193,8 @@ class CloneBrushUIService:
     def stroke(self, ctx, args):
         from PySide6.QtCore import QPointF, QTimer, Qt
         from PySide6.QtGui import QGuiApplication
-        from PySide6.QtTest import QTest
+        from .qt_input import qtest as _qtest
+        QTest = _qtest()
         from shiboken6 import isValid
         validate(EXPECTED_SETTINGS, args["expected_settings"], "expected_settings")
         validate(EXPECTED_STACK, args["expected_stack"], "expected_stack")

@@ -43,7 +43,8 @@ def highlighted_option(popup):
 
 def select_combo(controls, ctx, args, *, verify, preflight, job_kind):
     from PySide6.QtCore import QTimer, Qt, QPointF
-    from PySide6.QtTest import QTest
+    from .qt_input import qtest as _qtest
+    QTest = _qtest()
     from shiboken6 import isValid
     record = ctx.refs.resolve(args["control"], "sampler_qt_control")
     if record.role != "combo_box":

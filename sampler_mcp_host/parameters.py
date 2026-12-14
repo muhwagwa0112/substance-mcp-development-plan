@@ -28,13 +28,14 @@ class ParameterService:
         return result
 
     def parameters(self, layer, namespace):
-        if namespace == "blend":
-            if layer.type != self.a.api.LayerType.layer_material:
-                raise PreconditionError("not_material_layer", "A non-material layer has no editable blend parameters.")
-            return list(layer.blend_parameters)
-        if namespace != "layer":
-            raise PreconditionError("invalid_namespace", "Use layer or blend parameter namespace.")
-        return list(layer.parameters)
+        with self.a._asset_snapshot.readonly_native_read():
+            if namespace == "blend":
+                if layer.type != self.a.api.LayerType.layer_material:
+                    raise PreconditionError("not_material_layer", "A non-material layer has no editable blend parameters.")
+                return list(layer.blend_parameters)
+            if namespace != "layer":
+                raise PreconditionError("invalid_namespace", "Use layer or blend parameter namespace.")
+            return list(layer.parameters)
 
     def resolve(self, layer, namespace, path):
         if not path or not all(isinstance(part, str) and part for part in path):

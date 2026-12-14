@@ -113,29 +113,30 @@ class References:
                 "Same-named asset has a different native identity (delete-recreate detected); reference held.",
                 {"name": candidate.name, "token": record.token},
             )
-        cand_model = _asset_model_name(candidate)
-        if record.observed_model is not None and cand_model is not None and cand_model != record.observed_model:
-            raise PreconditionError(
-                "reference_ambiguous",
-                "Same-named asset changed material model unexpectedly (possible delete-recreate); refresh references.",
-                {"name": candidate.name, "expected_model": record.observed_model, "observed_model": cand_model},
-            )
-        cand_type = _asset_type_name(candidate)
-        if record.observed_type is not None and cand_type is not None and cand_type != record.observed_type:
-            raise PreconditionError(
-                "reference_ambiguous",
-                "Same-named asset changed asset type unexpectedly (possible delete-recreate); refresh references.",
-                {"name": candidate.name, "expected_type": record.observed_type, "observed_type": cand_type},
-            )
-        if not same(record.native, candidate):
-            old_sig = _stack_sig(record.native)
-            new_sig = _stack_sig(candidate)
-            if old_sig is not None and new_sig is not None and old_sig != new_sig:
+        with self.adapter._asset_snapshot.readonly_native_read():
+            cand_model = _asset_model_name(candidate)
+            if record.observed_model is not None and cand_model is not None and cand_model != record.observed_model:
                 raise PreconditionError(
                     "reference_ambiguous",
-                    "Same-named asset wrapper diverges in layer stack from retained native handle (possible delete-recreate); reference held.",
-                    {"name": candidate.name, "token": record.token},
+                    "Same-named asset changed material model unexpectedly (possible delete-recreate); refresh references.",
+                    {"name": candidate.name, "expected_model": record.observed_model, "observed_model": cand_model},
                 )
+            cand_type = _asset_type_name(candidate)
+            if record.observed_type is not None and cand_type is not None and cand_type != record.observed_type:
+                raise PreconditionError(
+                    "reference_ambiguous",
+                    "Same-named asset changed asset type unexpectedly (possible delete-recreate); refresh references.",
+                    {"name": candidate.name, "expected_type": record.observed_type, "observed_type": cand_type},
+                )
+            if not same(record.native, candidate):
+                old_sig = _stack_sig(record.native)
+                new_sig = _stack_sig(candidate)
+                if old_sig is not None and new_sig is not None and old_sig != new_sig:
+                    raise PreconditionError(
+                        "reference_ambiguous",
+                        "Same-named asset wrapper diverges in layer stack from retained native handle (possible delete-recreate); reference held.",
+                        {"name": candidate.name, "token": record.token},
+                    )
 
     def asset(self, native):
         for record in self.assets:
@@ -154,21 +155,23 @@ class References:
                 "Multiple retained assets share a name; no public UUID can disambiguate them.",
                 {"name": native.name, "matches": len(matches)},
             )
-        record = AssetRecord(
-            native,
-            observed_name=native.name,
-            observed_model=_asset_model_name(native),
-            observed_type=_asset_type_name(native),
-            native_uid=_native_uid(native),
-        )
+        with self.adapter._asset_snapshot.readonly_native_read():
+            record = AssetRecord(
+                native,
+                observed_name=native.name,
+                observed_model=_asset_model_name(native),
+                observed_type=_asset_type_name(native),
+                native_uid=_native_uid(native),
+            )
         self.assets.append(record)
         return record
 
     def observe_stack(self, asset, invalidate=False):
-        with phases.native_call("asset_get_layers"):
-            layers = list(asset.native.get_layers())
-        with phases.native_call("layer_stack_properties"):
-            signature = tuple((layer.name, layer.position, enum_name(layer.type), tuple(layer.image_names)) for layer in layers)
+        with self.adapter._asset_snapshot.readonly_native_read():
+            with phases.native_call("asset_get_layers"):
+                layers = list(asset.native.get_layers())
+            with phases.native_call("layer_stack_properties"):
+                signature = tuple((layer.name, layer.position, enum_name(layer.type), tuple(layer.image_names)) for layer in layers)
         if signature != asset.stack or invalidate:
             asset.generation += 1
             asset.stack = signature
@@ -183,7 +186,9 @@ class References:
         key = (asset.token, asset.generation, native.position)
         record = self.layers.get(key)
         if record is None:
-            record = LayerRecord(native, asset, asset.generation, signature=structural_signature(native))
+            with self.adapter._asset_snapshot.readonly_native_read():
+                sig = structural_signature(native)
+            record = LayerRecord(native, asset, asset.generation, signature=sig)
             self.layers[key] = record
         return record
 
@@ -224,8 +229,9 @@ class References:
             # If native wrapper identity was not preserved and multiple layers share
             # the exact same structural signature, refuse ambiguous binding (SAM-A06).
             if not any(same(native, record.native) for native in current):
-                target_sig = record.signature or structural_signature(record.native)
-                sig_matches = [native for native in current if structural_signature(native) == target_sig]
+                with self.adapter._asset_snapshot.readonly_native_read():
+                    target_sig = record.signature or structural_signature(record.native)
+                    sig_matches = [native for native in current if structural_signature(native) == target_sig]
                 if len(sig_matches) > 1:
                     raise PreconditionError(
                         "reference_ambiguous",

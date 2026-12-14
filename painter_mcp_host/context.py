@@ -139,7 +139,7 @@ class Context:
                         collect(node.sub_layers())
             sets = []
             for texture_set in textureset.all_texture_sets():
-                sets.append((texture_set.name(), str(texture_set.get_resolution())))
+                sets.append((codec.texture_set_name(texture_set), str(texture_set.get_resolution())))
                 for stack in texture_set.all_stacks():
                     sets.append((stack.name(), tuple(str(k) for k in stack.all_channels())))
                     collect(layerstack.get_root_layer_nodes(stack))
@@ -147,6 +147,11 @@ class Context:
             if self._fingerprint is not None and fingerprint != self._fingerprint:
                 self.bump()
             self._fingerprint = fingerprint
+            if not self.jobs.active():
+                self.resync_required = False
+        elif not project.is_open() and not project.is_busy():
+            if not self.document_id.startswith("closed:"):
+                self.reset_document()
             if not self.jobs.active():
                 self.resync_required = False
 

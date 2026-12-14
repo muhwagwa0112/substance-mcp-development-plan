@@ -7,46 +7,52 @@ the same manifest so declared profiles and runtime enforcement never diverge.
 import os
 from .errors import PreconditionError
 
-# Handlers whose execution paths are bound to the observed Painter 12.1.5 UI profile
+# Handlers whose execution paths are bound to observed Painter UI profiles
 # even when their shared descriptor omits host_versions.
+_OBSERVED_UI_VERSIONS = ("12.1.5", "12.2.1")
+_LEGACY_12_1_5_ONLY = ("12.1.5",)
 _HANDLER_PROFILES = {
-    "painter_paint_stroke": ("12.1.5",),
-    "painter_paint_status": ("12.1.5",),
-    "painter_paint_settings": ("12.1.5",),
-    "painter_paint_resource": ("12.1.5",),
-    "painter_skew_status": ("12.1.5",),
-    "painter_skew_settings": ("12.1.5",),
-    "painter_skew_stroke": ("12.1.5",),
-    "painter_stencil_input": ("12.1.5",),
-    "painter_uv_frame": ("12.1.5",),
-    "painter_uv_calibrate": ("12.1.5",),
-    "painter_uv_navigate": ("12.1.5",),
-    "painter_paint_raster": ("12.1.5",),
-    "painter_paint_raster_history": ("12.1.5",),
-    "painter_paint_raster_history_status": ("12.1.5",),
-    "painter_uv_mask_calibrate": ("12.1.5",),
-    "painter_layer_export": ("12.1.5",),
-    "painter_layer_move_into_group": ("12.1.5",),
-    "painter_layer_move_relative": ("12.1.5",),
-    "painter_layer_cut_paste_above": ("12.1.5",),
-    "painter_layer_group": ("12.1.5",),
-    "painter_effect_move": ("12.1.5",),
-    "painter_layer_flatten": ("12.1.5",),
-    "painter_layer_drag_observe": ("12.1.5",),
-    "painter_layer_ui_actions": ("12.1.5",),
-    "painter_layer_ui_discover": ("12.1.5",),
-    "painter_layer_context_menu": ("12.1.5",),
-    "painter_ui_welcome_dismiss": ("12.1.5",),
-    "painter_viewport_display_status": ("12.1.5",),
-    "painter_viewport_display_set": ("12.1.5",),
-    "painter_iray_status": ("12.1.5",),
-    "painter_iray_settings": ("12.1.5",),
-    "painter_iray_render": ("12.1.5",),
-    "painter_history_status": ("12.1.5",),
-    "painter_history_undo": ("12.1.5",),
-    "painter_history_redo": ("12.1.5",),
-    "painter_warp_grid_status": ("12.1.5",),
-    "painter_warp_grid_settings": ("12.1.5",),
+    "painter_paint_stroke": _OBSERVED_UI_VERSIONS,
+    "painter_paint_status": _OBSERVED_UI_VERSIONS,
+    "painter_paint_settings": _OBSERVED_UI_VERSIONS,
+    "painter_paint_resource": _OBSERVED_UI_VERSIONS,
+    "painter_skew_status": _OBSERVED_UI_VERSIONS,
+    "painter_skew_settings": _OBSERVED_UI_VERSIONS,
+    # Live 12.2.1 probe has not yet confirmed blendingMask pixel change on skew stroke.
+    "painter_skew_stroke": _LEGACY_12_1_5_ONLY,
+    "painter_stencil_input": _OBSERVED_UI_VERSIONS,
+    # Fixed 505x914 landmark coordinates are measured only on 12.1.5.
+    "painter_uv_frame": _LEGACY_12_1_5_ONLY,
+    "painter_uv_calibrate": _OBSERVED_UI_VERSIONS,
+    "painter_uv_navigate": _OBSERVED_UI_VERSIONS,
+    "painter_paint_raster": _OBSERVED_UI_VERSIONS,
+    # Native raster undo/redo has not yet completed a live 12.2.1 observation.
+    "painter_paint_raster_history": _LEGACY_12_1_5_ONLY,
+    "painter_paint_raster_history_status": _OBSERVED_UI_VERSIONS,
+    # Live 12.2.1 probe observed uv_mask_settings_changed; keep gated until adapted.
+    "painter_uv_mask_calibrate": _LEGACY_12_1_5_ONLY,
+    "painter_layer_export": _OBSERVED_UI_VERSIONS,
+    "painter_layer_move_into_group": _OBSERVED_UI_VERSIONS,
+    "painter_layer_move_relative": _OBSERVED_UI_VERSIONS,
+    "painter_layer_cut_paste_above": _OBSERVED_UI_VERSIONS,
+    "painter_layer_group": _OBSERVED_UI_VERSIONS,
+    "painter_effect_move": _OBSERVED_UI_VERSIONS,
+    "painter_layer_flatten": _OBSERVED_UI_VERSIONS,
+    "painter_layer_drag_observe": _OBSERVED_UI_VERSIONS,
+    "painter_layer_ui_actions": _OBSERVED_UI_VERSIONS,
+    "painter_layer_ui_discover": _OBSERVED_UI_VERSIONS,
+    "painter_layer_context_menu": _OBSERVED_UI_VERSIONS,
+    "painter_ui_welcome_dismiss": _OBSERVED_UI_VERSIONS,
+    "painter_viewport_display_status": _OBSERVED_UI_VERSIONS,
+    "painter_viewport_display_set": _OBSERVED_UI_VERSIONS,
+    "painter_iray_status": _OBSERVED_UI_VERSIONS,
+    "painter_iray_settings": _OBSERVED_UI_VERSIONS,
+    "painter_iray_render": _OBSERVED_UI_VERSIONS,
+    "painter_history_status": _OBSERVED_UI_VERSIONS,
+    "painter_history_undo": _OBSERVED_UI_VERSIONS,
+    "painter_history_redo": _OBSERVED_UI_VERSIONS,
+    "painter_warp_grid_status": _OBSERVED_UI_VERSIONS,
+    "painter_warp_grid_settings": _OBSERVED_UI_VERSIONS,
 }
 
 _OS_PROFILES = {
@@ -154,19 +160,20 @@ def ui_profile_preflight_key(*, app_build, os_name=None, qt_version=None, dpr=No
 
 
 def path_warp_limits():
-    """Distinguish documentation baseline from runtime support without claiming permanent app limits (P06)."""
-    baseline = {"host_version": "12.2.0", "python_api_version": "0.3.5", "evidence_type": "documentation_baseline"}
+    """Distinguish installed API baseline from runtime support without claiming permanent app limits (P06)."""
+    baseline = {"host_version": "12.2.1", "python_api_version": "0.3.8", "evidence_type": "installed_sdk_inspection"}
     return [
         {
             "id": "painter.path.individual",
             "state": "documented_api_unavailable",
             "permanent_application_limit": False,
             "documentation_baseline": dict(baseline),
-            "observed_ui_profile": "12.1.5",
+            "observed_ui_profile": "12.1.5/12.2.1",
+            "observed_ui_profiles": ["12.1.5", "12.2.1"],
             "reason": (
-                "The inspected public Python API documentation (12.2.0 / Python API 0.3.5) does not document "
+                "The inspected installed Python API (Painter 12.2.1 / substance_painter 0.3.8) does not expose "
                 "individual Path IDs, vertex access, or Path CRUD. Existing Path point input and owned stroke "
-                "history use the observed 12.1.5 UI profile; this reflects current API documentation and probed "
+                "history use observed 12.1.5/12.2.1 UI profiles; this reflects current API coverage and probed "
                 "profile scope rather than a permanent Painter limitation."
             ),
         },
@@ -175,11 +182,12 @@ def path_warp_limits():
             "state": "documented_api_unavailable",
             "permanent_application_limit": False,
             "documentation_baseline": dict(baseline),
-            "observed_ui_profile": "12.1.5",
+            "observed_ui_profile": "12.1.5/12.2.1",
+            "observed_ui_profiles": ["12.1.5", "12.2.1"],
             "reason": (
-                "The inspected public WarpProjectionParams documentation (12.2.0 / Python API 0.3.5) covers "
-                "filtering, wrapping, crop, depth/culling, and UV/3D transforms without control-point CRUD. "
-                "Native grid controls remain bound to the 12.1.5 UI profile; this reflects current documented "
+                "The inspected installed WarpProjectionParams dataclass (Painter 12.2.1 / substance_painter 0.3.8) "
+                "covers filtering, wrapping, crop, depth/culling, and UV/3D transforms without control-point CRUD. "
+                "Native grid controls are verified on the 12.1.5 and 12.2.1 UI profiles; this reflects current "
                 "API coverage rather than a permanent Painter limitation."
             ),
         },

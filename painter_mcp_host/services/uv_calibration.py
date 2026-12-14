@@ -207,7 +207,7 @@ def calibrate(ctx, args, viewport):
                 guard()
                 after, info = capture()
                 guard()
-                dot = uv_affine.changed_dot(state["current"], after, info, tiles)
+                dot = uv_affine.changed_dot(state["current"], after, info, tiles, before_info=state["current_info"])
                 if state["samples"] and any(math_distance(dot["uv"], old["uv"]) < 4/uv_affine.RESOLUTION for old in state["samples"]):
                     raise PainterError("uv_affine_probe_overlap", "Distinct native screen probes did not produce separated native UV observations.")
                 state["samples"].append({"screen_pixel": list(points[state["index"]]), **dot,

@@ -182,7 +182,8 @@ def save(ctx, args):
         if "texture_set" not in args or args["texture_set"] is None:
             raise PreconditionError("texture_set_required", "Save kind='template' requires a texture_set reference.")
         ts = ctx.refs.resolve(args["texture_set"], "texture_set")
-        template_ts_name = ts.name()
+        from ..codec import texture_set_name
+        template_ts_name = texture_set_name(ts)
 
     accepted_target = target.resolve() if target is not None else Path(existing).expanduser().resolve()
     overwrite = bool(args.get("overwrite", False))
@@ -369,7 +370,8 @@ def stack_data(ctx, stack):
 
 
 def texture_data(ctx, ts):
-    return {"ref": ctx.refs.put(ts, "texture_set", ts.material_id), "name": ts.name(),
+    from ..codec import texture_set_name
+    return {"ref": ctx.refs.put(ts, "texture_set", ts.material_id), "name": texture_set_name(ts),
             "original_name": ts.original_name, "description": ts.description,
             "resolution": ctx.encode(ts.get_resolution()), "mesh_names": ts.all_mesh_names(),
             "stacks": [stack_data(ctx, s) for s in ts.all_stacks()],
