@@ -27,7 +27,14 @@ from substance_mcp_common.install import (
 )
 
 LOADER_CONTENT = "from painter_mcp_host import start as start_plugin, stop as close_plugin\n"
-STARTER_CONTENT = "from PySide6.QtCore import QTimer\nimport painter_mcp_host\nQTimer.singleShot(1500, painter_mcp_host.start)\n"
+STARTER_CONTENT = (
+    "from PySide6.QtCore import QTimer\n"
+    "import painter_mcp_host\n\n"
+    "def start_plugin():\n"
+    "    QTimer.singleShot(1500, painter_mcp_host.start)\n\n"
+    "def close_plugin():\n"
+    "    painter_mcp_host.stop()\n"
+)
 
 
 def documents_folder():
