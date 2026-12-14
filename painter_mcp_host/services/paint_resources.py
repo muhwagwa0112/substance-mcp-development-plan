@@ -265,7 +265,7 @@ def apply(ctx, args):
     if slot != "brush":
         _slot(slot)
     before = state()
-    job = ctx.jobs.create("paint_resource")
+    job = ctx.jobs.create("paint_resource", operation="painter_paint_resource")
     job.start()
     timer = QTimer()
     timer.setSingleShot(True)
@@ -345,7 +345,6 @@ def apply(ctx, args):
                          "node_uid": uid, "target": "mask" if mask else "content",
                          "evidence": evidence, "before": before, "after": after,
                          "cleared": clear, "applied_url_readback_available": False})
-            ctx.registry.evidence.add("painter_paint_resource")
         except Exception as exc:
             job.fail(getattr(exc, "code", type(exc).__name__), str(exc),
                      {"resource_url": identifier, "slot": slot, "phase": retained["phase"],

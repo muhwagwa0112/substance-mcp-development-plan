@@ -837,7 +837,7 @@ def _resource_reload_start(ctx, args):
     if resource.is_reload_modified_resources_running():
         raise RuntimeError("Painter already has a resource reload running")
     resource_filter = _reload_filter(ctx, args)
-    job = ctx.jobs.create("resource_reload")
+    job = ctx.jobs.create("resource_reload", operation="painter_resource_reload")
     subscriptions = []
     state = {"launching": True, "accepted": False, "closed": False, "pending": []}
 
@@ -1030,7 +1030,7 @@ class _BakeOperation:
     def __init__(self, ctx, data, texture_set, usages):
         self.ctx = ctx
         self.data = data
-        self.job = ctx.jobs.create("baking", cancel=self.cancel)
+        self.job = ctx.jobs.create("baking", cancel=self.cancel, operation="painter_bake_start")
         self.document = ctx.document_id
         self.texture_set = texture_set
         self.usages = list(dict.fromkeys(usages))

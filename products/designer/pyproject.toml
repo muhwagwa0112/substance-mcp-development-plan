@@ -10,7 +10,13 @@ description = "Independent Substance designer MCP runtime"
 dependencies = ["substance-mcp-common==0.1.0", "mcp>=1.25,<2"]
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "../../designer_mcp/**/*.py" }, { file = "../../designer_mcp_contract/**/*.py" }, { file = "../../designer_mcp_host/**/*.py" }]
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "../../designer_mcp/**/*.py" },
+  { file = "../../designer_mcp_contract/**/*.py" },
+  { file = "../../designer_mcp_host/**/*.py" },
+  { file = "../../designer_mcp_host/**/*.json" },
+]
 
 [project.scripts]
 designer-mcp = "designer_mcp.server:main"

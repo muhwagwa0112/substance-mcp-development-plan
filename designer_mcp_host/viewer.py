@@ -3,11 +3,180 @@
 No QObject method/property names or executable callbacks come from requests.
 Only controls/actions actually belonging to an initialized viewer are exposed.
 """
+import dataclasses
 import hashlib
 import json
+from pathlib import Path
 
 from substance_mcp_common.errors import HostError, PreconditionError
+from substance_mcp_common.output_spec import inspect_image_header
 from .base import handle, NATIVE_ERRORS
+from .output import _probe_file, _classify_post_error, _sha256_path
+
+
+@dataclasses.dataclass
+class PreviewReceipt:
+    """Explicit separation of live_graph vs exported_material preview provenance (D06)."""
+    preview_source: str  # "live_graph" | "exported_material"
+    appearance_state: str  # "evaluated" | "not_evaluated" | "preview_source_mismatch"
+    appearance_reasons: list[str]
+    screenshot_integrity_verified: bool
+    exported_material_verified: bool
+    target_graph: dict
+    source_graph_digest: str | None
+    exported_material_digest: str | None
+    viewer_binding: dict
+    channel_mapping: dict | str
+    uv_tangent_normal_convention: dict
+    viewport_profile: dict
+
+    def to_dict(self) -> dict:
+        return dataclasses.asdict(self)
+
+
+def build_preview_receipt(
+    *,
+    preview_source: str = "live_graph",
+    target_graph: dict | None = None,
+    target_graph_url: str | None = None,
+    source_graph_digest: str | None = None,
+    observed_viewer_graph_url: str | None = None,
+    viewer_binding: dict | None = None,
+    export_receipt: dict | None = None,
+    viewer_state: dict | None = None,
+    captured: dict | None = None,
+    native_output: dict | None = None,
+) -> PreviewReceipt:
+    """Evaluate viewer preview provenance and binding honesty (D06).
+
+    Explicitly separates:
+    - screenshot integrity (file readable/valid PNG) from appearance evaluation;
+    - `live_graph` preview from `exported_material` preview;
+    - catches negative cases where graph A is displayed in viewer while graph B is saved,
+      or exported files were replaced / swizzled / stale after export.
+    """
+    if preview_source not in ("live_graph", "exported_material"):
+        raise PreconditionError("invalid_preview_source", "preview_source must be 'live_graph' or 'exported_material'.")
+
+    reasons = []
+    mismatches = []
+    binding = dict(viewer_binding or {})
+    binding_observable = bool(binding.get("binding_observable", False))
+    binding_verified = bool(binding.get("binding_verified", False))
+    bound_graph_url = binding.get("graph_url") or observed_viewer_graph_url
+
+    # Negative check: viewer explicitly displays a different graph than the target graph!
+    if bound_graph_url and target_graph_url and bound_graph_url != target_graph_url:
+        mismatches.append(f"viewer_displays_different_graph:observed={bound_graph_url},target={target_graph_url}")
+
+    exported_digest = None
+    channel_mapping = binding.get("channel_mapping", "unknown")
+    uv_convention = {
+        "uv_set": binding.get("uv_set", "unknown"),
+        "tangent_basis": binding.get("tangent_basis", "unknown"),
+        "normal_convention": binding.get("normal_convention", "unknown"),
+        "color_interpretation": binding.get("color_interpretation", "unknown"),
+    }
+
+    exported_material_verified = False
+    if preview_source == "exported_material":
+        if not isinstance(export_receipt, dict) or not export_receipt:
+            reasons.append("export_receipt_missing")
+        else:
+            exported_digest = export_receipt.get("digest") or export_receipt.get("sha256")
+            # Re-verify exported file(s) on disk haven't been replaced after export!
+            receipt_files = export_receipt.get("files") or (
+                [{"path": export_receipt["path"], "sha256": exported_digest}]
+                if export_receipt.get("path") and exported_digest
+                else []
+            )
+            for item in receipt_files:
+                fpath = item.get("path")
+                expected_sha = item.get("sha256")
+                if fpath and expected_sha:
+                    p = Path(fpath)
+                    actual_sha = _sha256_path(p)
+                    if actual_sha is None:
+                        mismatches.append(f"exported_file_missing:{fpath}")
+                    elif actual_sha != expected_sha:
+                        mismatches.append(f"exported_file_replaced_after_export:{fpath}")
+            if not binding_observable:
+                reasons.append("viewer_bound_resource_unobservable")
+            else:
+                bound_digest = binding.get("bound_resource_digest")
+                if exported_digest and bound_digest and bound_digest != exported_digest:
+                    mismatches.append(f"stale_or_mismatched_texture_binding:bound={bound_digest},expected={exported_digest}")
+                elif exported_digest and not bound_digest:
+                    reasons.append("bound_resource_digest_unobservable")
+                if export_receipt.get("channel_mapping") is not None and binding.get("channel_mapping") is not None:
+                    if export_receipt["channel_mapping"] != binding["channel_mapping"]:
+                        mismatches.append("channel_mapping_mismatch")
+                if export_receipt.get("normal_convention") and binding.get("normal_convention"):
+                    if export_receipt["normal_convention"] != binding["normal_convention"]:
+                        mismatches.append("normal_convention_mismatch")
+                if export_receipt.get("color_interpretation") and binding.get("color_interpretation"):
+                    if export_receipt["color_interpretation"] != binding["color_interpretation"]:
+                        mismatches.append("color_interpretation_mismatch")
+    else:
+        # live_graph preview NEVER promotes to exported_material verification.
+        if not binding_observable or not binding_verified:
+            reasons.append("viewer_material_binding_unobservable")
+
+    if mismatches:
+        appearance_state = "preview_source_mismatch"
+        appearance_reasons = mismatches + reasons
+    elif reasons:
+        appearance_state = "not_evaluated"
+        appearance_reasons = reasons
+    else:
+        appearance_state = "evaluated"
+        appearance_reasons = []
+        if preview_source == "exported_material":
+            exported_material_verified = True
+
+    screenshot_ok = False
+    if isinstance(captured, dict):
+        cap_path = captured.get("path")
+        if cap_path and Path(cap_path).is_file():
+            hdr = inspect_image_header(cap_path)
+            screenshot_ok = bool(hdr.get("header_verified"))
+        elif captured.get("width") and captured.get("height"):
+            screenshot_ok = True
+
+    vs = viewer_state or {}
+    viewport_profile = {
+        "viewer_kind": vs.get("kind", "unknown"),
+        "viewer_title": vs.get("title", "unknown"),
+        "render_size": [captured.get("width"), captured.get("height")] if isinstance(captured, dict) and captured.get("width") else vs.get("size", "unknown"),
+        "control_state_sha256": vs.get("control_state_sha256", "unknown"),
+        "camera": vs.get("camera_transform") or "unknown",
+        "light": binding.get("light", "unknown"),
+        "environment": binding.get("environment", "unknown"),
+        "exposure": binding.get("exposure", "unknown"),
+        "tone_mapping": binding.get("tone_mapping", "unknown"),
+        "color_display": binding.get("color_display", "unknown"),
+    }
+
+    return PreviewReceipt(
+        preview_source=preview_source,
+        appearance_state=appearance_state,
+        appearance_reasons=appearance_reasons,
+        screenshot_integrity_verified=screenshot_ok,
+        exported_material_verified=exported_material_verified,
+        target_graph=dict(target_graph or {"url": target_graph_url}),
+        source_graph_digest=source_graph_digest or (native_output.get("sha256") if isinstance(native_output, dict) else None),
+        exported_material_digest=exported_digest,
+        viewer_binding={
+            "observed_graph_url": bound_graph_url,
+            "bound_resource_url": binding.get("bound_resource_url"),
+            "bound_resource_digest": binding.get("bound_resource_digest"),
+            "binding_observable": binding_observable,
+            "binding_verified": binding_verified and not mismatches,
+        },
+        channel_mapping=channel_mapping,
+        uv_tangent_normal_convention=uv_convention,
+        viewport_profile=viewport_profile,
+    )
 
 
 class Viewers:
@@ -440,23 +609,117 @@ class Viewers:
         output = self.file_path(args["output_path"], suffix=".png", overwrite=args.get("overwrite", False))
         if path.casefold() == output.casefold():
             raise PreconditionError("snapshot_paths", "Viewer and native output require distinct files.")
+        preview_source = args.get("preview_source", "live_graph")
+        if preview_source not in ("live_graph", "exported_material"):
+            raise PreconditionError("invalid_preview_source", "preview_source must be 'live_graph' or 'exported_material'.")
         before = self.viewer_state(panel)
         if args.get("expected_control_state", before["control_state_sha256"]) != before["control_state_sha256"]:
             raise PreconditionError("viewer_state_changed", "Observed viewer controls changed before capture.")
-        # Capture first: foreground/occlusion/modal failures must not leave a
-        # native-output file behind while reporting changes_applied=False.
-        captured = capture(self.qt_window().window(), panel,
-                           {"path": path, "overwrite": args.get("overwrite", False), "viewport": before["kind"] + "_viewer"})
+
+        # DS-02: Track both viewer capture and native output through pending -> written -> verified.
+        viewer_prior = _probe_file(Path(path))
+        output_prior = _probe_file(Path(output))
+        viewer_rec = {"role": "viewer_capture", "path": path, "stage": "pending", "prior_exists": viewer_prior["exists"], "prior_sha256": viewer_prior["sha256"]}
+        output_rec = {"role": "native_output", "path": output, "stage": "not_attempted", "prior_exists": output_prior["exists"], "prior_sha256": output_prior["sha256"]}
+
         try:
-            native = self.save_texture(texture, output)
+            captured = capture(
+                self.qt_window().window(),
+                panel,
+                {"path": path, "overwrite": args.get("overwrite", False), "viewport": before["kind"] + "_viewer"},
+            )
+            viewer_after = _probe_file(Path(path))
+            hdr = inspect_image_header(path) if viewer_after["is_file"] else {"header_verified": False}
+            viewer_rec.update(
+                stage="verified" if hdr.get("header_verified") else "written",
+                bytes=viewer_after["bytes"],
+                sha256=viewer_after["sha256"],
+            )
         except NATIVE_ERRORS as exc:
-            return {"status": "partial_failure", "changes_applied": True,
-                    "error": {"code": getattr(exc, "code", "native_output_save_failed"), "message": str(exc)},
-                    "data": {"viewer_capture_retained": captured, "native_output_path": output}}
-        after = self.viewer_state(panel)
-        return {"viewer_path": path, "viewer_size": [captured["width"], captured["height"]], "viewer_capture": captured, "native_output": native,
-                "source_node": self.node_info(node, graph), "source_port": args["output"], "graph": self.graph_context(graph),
+            viewer_after = _probe_file(Path(path))
+            outcome = _classify_post_error(viewer_prior, viewer_after)
+            viewer_rec.update(
+                stage="unknown" if outcome != "unchanged" else "failed_unchanged",
+                file_outcome=outcome,
+                bytes=viewer_after["bytes"],
+                sha256=viewer_after["sha256"],
+            )
+            raise HostError(
+                getattr(exc, "code", "viewer_capture_failed"),
+                str(exc),
+                {
+                    "changes_applied": outcome != "unchanged",
+                    "files": [viewer_rec] if outcome != "unchanged" else [],
+                    "file_states": [viewer_rec, output_rec],
+                },
+            ) from exc
+
+        try:
+            native = self.save_texture(texture, output, state_sink=output_rec)
+        except NATIVE_ERRORS as exc:
+            return {
+                "status": "partial_failure",
+                "changes_applied": True,
+                "error": {"code": getattr(exc, "code", "native_output_save_failed"), "message": str(exc)},
+                "data": {
+                    "viewer_capture_retained": captured,
+                    "native_output_path": output,
+                    "files": [viewer_rec] + ([output_rec] if output_rec.get("stage") in ("written", "verified", "written_unverified", "unknown") else []),
+                    "file_states": [viewer_rec, output_rec],
+                },
+            }
+
+        # DS-02: Decouple post-process metadata & preview receipt failures from already-saved files.
+        try:
+            after = self.viewer_state(panel)
+            source_node = self.node_info(node, graph)
+            graph_ctx = self.graph_context(graph)
+            observed_graph_url = None
+            try:
+                ui_mgr = self.app.getUIMgr()
+                cur_graph = ui_mgr.getCurrentGraph() if ui_mgr is not None else None
+                if cur_graph is not None:
+                    observed_graph_url = cur_graph.getUrl()
+            except NATIVE_ERRORS:
+                observed_graph_url = None
+            target_graph_url = graph_ctx.get("root_graph") or (graph.getUrl() if hasattr(graph, "getUrl") else None)
+            receipt = build_preview_receipt(
+                preview_source=preview_source,
+                target_graph=graph_ctx,
+                target_graph_url=target_graph_url,
+                observed_viewer_graph_url=observed_graph_url,
+                viewer_binding=getattr(self, "_observed_viewer_binding", None),
+                export_receipt=args.get("export_receipt"),
+                viewer_state=after,
+                captured=captured,
+                native_output=native,
+            )
+            return {
+                "viewer_path": path,
+                "viewer_size": [captured["width"], captured["height"]],
+                "viewer_capture": captured,
+                "native_output": native,
+                "file_states": [viewer_rec, output_rec],
+                "source_node": source_node,
+                "source_port": args["output"],
+                "graph": graph_ctx,
                 "control_state_sha256": after["control_state_sha256"],
                 "observed_controls_unchanged": before["control_state_sha256"] == after["control_state_sha256"],
-                "camera_environment_modified_by_adapter": False, "camera_transform_observable": False,
-                "viewer_material_assignment_verified": False, "sdf_visual_result_verified": False}
+                "camera_environment_modified_by_adapter": False,
+                "camera_transform_observable": False,
+                "viewer_material_assignment_verified": receipt.viewer_binding["binding_verified"],
+                "sdf_visual_result_verified": False,
+                "preview_receipt": receipt.to_dict(),
+            }
+        except NATIVE_ERRORS as post_exc:
+            return {
+                "status": "partial_failure",
+                "changes_applied": True,
+                "error": {"code": getattr(post_exc, "code", "viewer_snapshot_postprocess_failed"), "message": str(post_exc)},
+                "data": {
+                    "viewer_capture_retained": captured,
+                    "native_output_retained": native,
+                    "files": [viewer_rec, output_rec],
+                    "file_states": [viewer_rec, output_rec],
+                },
+            }

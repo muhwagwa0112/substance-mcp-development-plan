@@ -50,6 +50,51 @@ def _window_owner(hwnd, pid):
         raise PreconditionError("capture_target_changed", "The connected host's visible window identity is no longer valid.")
 
 
+def _evaluate_capture_evidence(before, after, diagnostic):
+    """Separate window identity, document generation, content observation, and render completion (R07)."""
+    if diagnostic:
+        return {
+            "window_identity_verified": True,
+            "document_generation_verified": False,
+            "content_observation_verified": False,
+            "renderer_completion_established": False,
+            "comparison_eligible": False,
+            "evidence_role": "diagnostic_reference_only",
+            "ineligible_reasons": ["diagnostic_mode"],
+        }
+    reasons = []
+    doc_verified = (
+        before.get("session") == after.get("session")
+        and before.get("document") == after.get("document")
+        and before.get("revision") == after.get("revision")
+        and type(before.get("revision")) is int
+        and not before.get("resync_required", False)
+        and not after.get("resync_required", False)
+    )
+    if not doc_verified:
+        reasons.append("document_generation_unverified_or_stale")
+    idle = bool(before.get("idle", False)) and bool(after.get("idle", False))
+    if not idle:
+        reasons.append("host_not_idle")
+    content_verified = (
+        before.get("content_witness") is not None
+        and after.get("content_witness") is not None
+        and before.get("content_witness") == after.get("content_witness")
+    )
+    if not content_verified:
+        reasons.append("content_witness_missing_or_changed")
+    comparison_eligible = doc_verified and idle and content_verified
+    return {
+        "window_identity_verified": True,
+        "document_generation_verified": doc_verified,
+        "content_observation_verified": content_verified,
+        "renderer_completion_established": False,
+        "comparison_eligible": comparison_eligible,
+        "evidence_role": "visual_comparison_candidate" if comparison_eligible else "reference_only",
+        "ineligible_reasons": reasons,
+    }
+
+
 def call(product, client, operation, args):
     response = {"request_id": str(uuid.uuid4()), "status": "success", "changes_applied": False, "warnings": []}
     temporary = None
@@ -71,8 +116,10 @@ def call(product, client, operation, args):
             from .client import BridgeClient
             pinned = BridgeClient(product, info["session_id"])
 
+        diagnostic = bool(args.get("diagnostic", False))
+
         def target():
-            if args.get("diagnostic", False):
+            if diagnostic:
                 if "expected_revision" in args:
                     raise PreconditionError("capture_revision_unavailable", "Diagnostic capture cannot honor a native document revision.")
                 current = pinned.discover()
@@ -86,6 +133,8 @@ def call(product, client, operation, args):
             data = value["data"]
             if data.get("session") != info["session_id"] or data.get("pid") != info["pid"]:
                 raise PreconditionError("capture_target_changed", "The window does not belong to the pinned host process session.")
+            if data.get("resync_required"):
+                raise PreconditionError("stale_document_state", "Document state is stale after an uncertain edit; re-acquire target after status resync.")
             _window_owner(data["hwnd"], data["pid"])
             return data
 
@@ -114,21 +163,32 @@ def call(product, client, operation, args):
         if (captured["frame"]["width"], captured["frame"]["height"]) not in dimensions:
             raise PreconditionError("capture_geometry_mismatch", "The native frame dimensions do not match the observed window bounds.")
         payload = Path(temporary).read_bytes()
-        metadata = {"path": str(target_path), "bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest(),
-            "frame": captured["frame"], "target": before, "backend": "Windows.Graphics.Capture/CreateForWindow",
-            "capture_border": True, "cursor_included": False, "other_windows_included": False,
-            "color_space": None, "renderer_completion_established": False, "document_mutated": False}
-        metadata["native_document_state_verified"] = not args.get("diagnostic", False)
+        evidence = _evaluate_capture_evidence(before, after, diagnostic)
+        metadata = {
+            "path": str(target_path),
+            "bytes": len(payload),
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            "frame": captured["frame"],
+            "target": before,
+            "backend": "Windows.Graphics.Capture/CreateForWindow",
+            "capture_border": True,
+            "cursor_included": False,
+            "other_windows_included": False,
+            "color_space": None,
+            "document_mutated": False,
+            "native_document_state_verified": not diagnostic and evidence["document_generation_verified"],
+            **evidence,
+        }
         if args.get("overwrite", False):
             os.replace(temporary, target_path)
         else:
             os.link(temporary, target_path)
         published = True
-        response.update(data=metadata, changes_applied=True)
+        response.update(data=metadata, changes_applied=True, effect_scope="file")
         if type(before["revision"]) is int:
             response["observed_revision"] = before["revision"]
     except Exception as exc:
-        response.update(status="error", changes_applied=published,
+        response.update(status="error", changes_applied=published, effect_scope="file" if published else "none",
             error={"code": "overwrite_required" if isinstance(exc, FileExistsError) else getattr(exc, "code", type(exc).__name__),
                    "message": str(exc), "data": getattr(exc, "data", None)})
     finally:

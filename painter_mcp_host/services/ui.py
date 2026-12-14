@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QWidget, QApplication, QMenu, QAbstractItemView
 from substance_painter import ui
 from painter_mcp_contract.ui import TOOLS
 from ..errors import PainterError
+from ..host_versions import require_supported, version_requirement
 
 _LAYER_VERSION = "12.1.5"
 _LAYER_CLASS = "Alg::LayersStackView"
@@ -343,9 +344,7 @@ def _public_slot(obj, signature):
 def _layer_view():
     from substance_painter import application
     version = application.version()
-    if version != _LAYER_VERSION:
-        raise PainterError("ui_version_unprobed", "This Qt contract was observed only on Painter " + _LAYER_VERSION + ".",
-                           {"host_version": version, "supported_version": _LAYER_VERSION})
+    require_supported(version, "painter_layer_ui_actions")
     views = [w for w in _root().findChildren(QWidget) if w.metaObject().className() == _LAYER_CLASS]
     if len(views) != 1:
         raise PainterError("ambiguous_ui", "Expected the observed unique layer view.", {"matches": len(views)})
@@ -455,7 +454,7 @@ def layer_context_menu(ctx, args, *, on_menu=None, job_kind="layer_context_menu"
     stack, uid = node.get_stack(), node.uid()
     textureset.set_active_stack(stack)
     layerstack.set_selected_nodes([node])
-    job = existing_job or ctx.jobs.create(job_kind)
+    job = existing_job or ctx.jobs.create(job_kind, operation=getattr(ctx, "current_operation", None))
     if existing_job is None:
         job.start()
     observation = {"attempts": 0}
@@ -522,7 +521,8 @@ def welcome_dismiss(ctx, args):
     from substance_painter import application
     from PySide6.QtWidgets import QDialog
     dialog = _resolve_ui(ctx, args["target"], ("ui_widget",))
-    if (application.version() != "12.1.5" or dialog.objectName() != "WelcomeScreen"
+    require_supported(application.version(), "painter_ui_welcome_dismiss")
+    if (dialog.objectName() != "WelcomeScreen"
             or dialog.metaObject().className() != "Alg::WelcomeScreen"
             or not isinstance(dialog, QDialog) or QApplication.activeModalWidget() is not dialog):
         raise PainterError("welcome_dialog_mismatch", "The target must be the observed active Painter 12.1.5 WelcomeScreen dialog.")
@@ -535,9 +535,24 @@ def welcome_dismiss(ctx, args):
 
 def register(registry):
     from . import viewport_display
-    for descriptor, handler in zip(TOOLS, [catalog, mode, capture, action, layout,
-                                         lambda ctx,args: (ui.show_main_window(), {"shown": True})[1], inspect_widget, layer_actions,
-                                         layer_discover, layer_context_menu, menu_close, welcome_dismiss,
-                                         lambda ctx,args: viewport_display.status(_root(), args),
-                                         lambda ctx,args: viewport_display.set_display(ctx, _root(), args)]):
-        registry.add(descriptor, handler)
+    handler_map = {
+        "painter_ui_catalog": catalog,
+        "painter_ui_mode": mode,
+        "painter_ui_capture": capture,
+        "painter_ui_action": action,
+        "painter_ui_layout": layout,
+        "painter_ui_show": lambda ctx, args: (ui.show_main_window(), {"shown": True})[1],
+        "painter_ui_inspect": inspect_widget,
+        "painter_layer_ui_actions": layer_actions,
+        "painter_layer_ui_discover": layer_discover,
+        "painter_layer_context_menu": layer_context_menu,
+        "painter_ui_menu_close": menu_close,
+        "painter_ui_welcome_dismiss": welcome_dismiss,
+        "painter_viewport_display_status": lambda ctx, args: viewport_display.status(_root(), args),
+        "painter_viewport_display_set": lambda ctx, args: viewport_display.set_display(ctx, _root(), args),
+    }
+    descriptor_names = [d["name"] for d in TOOLS]
+    if len(descriptor_names) != len(set(descriptor_names)) or set(descriptor_names) != set(handler_map):
+        raise ValueError("Painter UI tool/handler mismatch.")
+    for descriptor in TOOLS:
+        registry.add(descriptor, handler_map[descriptor["name"]])

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QAbstractItemView, QWidget
 from substance_painter import application, event, textureset
 
 from ..errors import PainterError, PreconditionError
+from ..host_versions import require_supported
 
 
 _PROOFS = weakref.WeakKeyDictionary()
@@ -20,9 +21,8 @@ RESOLUTION = 512
 MAX_ERROR = 2 / RESOLUTION
 
 
-def require_platform():
-    if os.name != "nt" or application.version() != "12.1.5":
-        raise PreconditionError("uv_affine_profile_unprobed", "Native affine calibration is bound to the observed Windows Painter 12.1.5 input profile.")
+def require_platform(operation="painter_uv_calibrate"):
+    require_supported(application.version(), operation, current_os=os.name)
 
 
 def binding(ctx, viewport, stack, mesh_sha):

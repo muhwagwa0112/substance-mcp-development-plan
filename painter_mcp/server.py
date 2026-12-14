@@ -6,15 +6,31 @@ from mcp.server.stdio import stdio_server
 from mcp.types import Tool, TextContent, CallToolResult, ToolAnnotations
 from painter_mcp_contract import tools
 from .client import BridgeClient
+from substance_mcp_common.build_info import package_build_info, verify_runtime_pair
 from substance_mcp_common.exchange_tools import tools as exchange_tools, call as exchange_call, add_capabilities
 from substance_mcp_common.protocol import RESULT_SCHEMA
 from substance_mcp_common.graphics_capture import tools as capture_tools, call as capture_call, add_capabilities as capture_capabilities
+from substance_mcp_common.validation import audit_schema_keywords
+
+
+def build_catalog():
+    catalog = {}
+    for item in tools() + exchange_tools("painter") + capture_tools("painter"):
+        name = item["name"]
+        if name in catalog:
+            raise ValueError("Duplicate Painter MCP operation: " + name)
+        unsupported = audit_schema_keywords(item.get("inputSchema", {}))
+        if unsupported:
+            raise ValueError(f"Unsupported schema keywords in {name}: {unsupported}")
+        catalog[name] = item
+    return catalog
 
 
 async def run():
     server = Server("substance-painter-mcp-next")
     client = BridgeClient(os.environ.get("PAINTER_MCP_SESSION"))
-    catalog = {item["name"]: item for item in tools() + exchange_tools("painter") + capture_tools("painter")}
+    catalog = build_catalog()
+    external_build = package_build_info("painter", descriptors=tools())
     external_evidence = set()
 
     @server.list_tools()
@@ -41,6 +57,8 @@ async def run():
             if name == "painter_capabilities":
                 result = add_capabilities("painter", result, external_evidence)
                 result = capture_capabilities("painter", result, external_evidence)
+                if result.get("status") == "success" and isinstance(result.get("data"), dict):
+                    result["data"]["runtime_pair"] = verify_runtime_pair(external_build, result["data"].get("build_info"))
         return CallToolResult(content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False, allow_nan=False))],
                               structuredContent=result, isError=result.get("status") not in {"success", "accepted"})
 

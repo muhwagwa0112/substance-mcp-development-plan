@@ -94,6 +94,179 @@ class Resources:
                                    "kind": "URL_or_literal_string; native_getter_does_not_distinguish"})
         return result
 
+    def deletion_preflight(self, target_resource):
+        """Comprehensive dependency preflight before deleting a resource, graph, or folder (DS-07).
+
+        Scans nested function graphs, owned FX-Map graphs, metadata URL candidates,
+        folder sub-resources, and unreadable/compiled packages. Blocks unattended
+        deletion whenever referenced OR whenever scan scope is incomplete.
+        """
+        targets = [target_resource]
+        scan_errors = []
+        if isinstance(target_resource, sdk("sdresourcefolder", "SDResourceFolder")):
+            try:
+                targets.extend(list(target_resource.getChildren(True) or []))
+            except NATIVE_ERRORS as exc:
+                scan_errors.append({"scope": "folder_children", "message": str(exc)})
+
+        target_keys = set()
+        target_urls = []
+        for item in targets:
+            try:
+                target_keys.add(self.resource_key(item))
+                target_urls.append(item.getUrl())
+            except NATIVE_ERRORS as exc:
+                scan_errors.append({"scope": "target_identity", "message": str(exc)})
+
+        instances = []
+        metadata_candidates = []
+        unreadable_packages = []
+        unavailable = []
+        visited_graphs = set()
+
+        def scan_graph(graph, pkg_uid, depth=0):
+            if depth > 32:
+                scan_errors.append({"scope": "graph_depth", "package_uid": pkg_uid, "message": "Nested graph depth exceeded 32."})
+                return
+            g_handle = handle(graph)
+            if g_handle in visited_graphs:
+                return
+            visited_graphs.add(g_handle)
+            # If the graph itself is one of the deletion targets, skip scanning its own internal nodes.
+            try:
+                if isinstance(graph, sdk("sdresource", "SDResource")) and self.resource_key(graph) in target_keys:
+                    return
+            except NATIVE_ERRORS:
+                pass
+            try:
+                nodes = self.nodes_native(graph)
+            except NATIVE_ERRORS as exc:
+                scan_errors.append({"scope": "graph_nodes", "package_uid": pkg_uid, "message": str(exc)})
+                return
+            for node in nodes:
+                try:
+                    referenced = node.getReferencedResource()
+                except NATIVE_ERRORS as exc:
+                    scan_errors.append({"scope": "node_referenced_resource", "package_uid": pkg_uid, "message": str(exc)})
+                    referenced = None
+                if referenced is not None:
+                    if isinstance(referenced, sdk("sbs.sdsbsfxmapgraph", "SDSBSFxMapGraph")):
+                        self.nested_graph(referenced, node, referenced=True)
+                        scan_graph(referenced, pkg_uid, depth + 1)
+                    else:
+                        try:
+                            ref_key = self.resource_key(referenced)
+                        except NATIVE_ERRORS as exc:
+                            scan_errors.append({"scope": "referenced_key", "package_uid": pkg_uid, "message": str(exc)})
+                            ref_key = None
+                        if ref_key in target_keys:
+                            instances.append({
+                                "node_id": node.getIdentifier(),
+                                "graph_url": graph.getUrl() if hasattr(graph, "getUrl") else None,
+                                "referenced_url": referenced.getUrl(),
+                                "package_uid": pkg_uid,
+                            })
+                try:
+                    in_props = list(node.getProperties(sdk("sdproperty", "SDPropertyCategory").Input) or [])
+                except NATIVE_ERRORS as exc:
+                    scan_errors.append({"scope": "node_properties", "package_uid": pkg_uid, "message": str(exc)})
+                    in_props = []
+                for prop in in_props:
+                    try:
+                        nested = self.property_graph(node, prop)
+                    except NATIVE_ERRORS as exc:
+                        scan_errors.append({"scope": "property_graph", "package_uid": pkg_uid, "message": str(exc)})
+                        nested = None
+                    if nested is not None:
+                        self.nested_graph(nested, node, prop)
+                        scan_graph(nested, pkg_uid, depth + 1)
+
+        def scan_metadata(owner, location, metadata, pkg_uid):
+            if metadata is None:
+                return
+            try:
+                props = list(metadata.getProperties() or [])
+            except NATIVE_ERRORS as exc:
+                scan_errors.append({"scope": "metadata_properties", "package_uid": pkg_uid, "message": str(exc)})
+                return
+            for prop in props:
+                try:
+                    resolved = self.metadata_resource(owner, metadata, prop)
+                    if resolved is not None and self.resource_key(resolved) in target_keys:
+                        metadata_candidates.append({
+                            **location,
+                            "key": prop.getId(),
+                            "referenced_url": resolved.getUrl(),
+                            "package_uid": pkg_uid,
+                        })
+                except NATIVE_ERRORS as exc:
+                    scan_errors.append({"scope": "metadata_resolve", "package_uid": pkg_uid, "key": prop.getId(), "message": str(exc)})
+
+        try:
+            packages = list(self.app.getPackageMgr().getUserPackages())
+        except NATIVE_ERRORS as exc:
+            packages = []
+            unreadable_packages.append({"uid": None, "reason": "package_list_failed", "message": str(exc)})
+
+        for package in packages:
+            try:
+                pkg_uid = package.getUID()
+                pkg_path = package.getFilePath()
+            except NATIVE_ERRORS as exc:
+                unreadable_packages.append({"uid": None, "reason": "package_identity_unreadable", "message": str(exc)})
+                continue
+            if self.installed_library_path(pkg_path):
+                unavailable.append({"uid": pkg_uid, "path": pkg_path, "reason": "installed_library_read_only"})
+                continue
+            if Path(pkg_path or "").suffix.lower() == ".sbsar":
+                entry = {"uid": pkg_uid, "path": pkg_path, "reason": "compiled_package_internals_unreadable"}
+                unreadable_packages.append(entry)
+                unavailable.append(entry)
+                continue
+            try:
+                children = list(package.getChildrenResources(True) or [])
+            except NATIVE_ERRORS as exc:
+                unreadable_packages.append({"uid": pkg_uid, "path": pkg_path, "reason": "package_children_unreadable", "message": str(exc)})
+                continue
+
+            # Scan package metadata.
+            try:
+                scan_metadata(package, {"owner": "package", "package_uid": pkg_uid}, package.getMetadataDict(), pkg_uid)
+            except NATIVE_ERRORS as exc:
+                unreadable_packages.append({"uid": pkg_uid, "path": pkg_path, "reason": "package_metadata_unreadable", "message": str(exc)})
+
+            for res in children:
+                if isinstance(res, sdk("sdgraph", "SDGraph")):
+                    scan_graph(res, pkg_uid, 0)
+                # Skip self-metadata on deletion targets themselves.
+                try:
+                    if self.resource_key(res) in target_keys:
+                        continue
+                except NATIVE_ERRORS:
+                    pass
+                try:
+                    scan_metadata(res, {"owner": "resource", "url": res.getUrl()}, res.getMetadataDict(), pkg_uid)
+                    for cat in sdk("sdproperty", "SDPropertyCategory"):
+                        for prop in res.getProperties(cat) or []:
+                            pmeta = res.getPropertyMetadataDictFromId(prop.getId(), cat)
+                            scan_metadata(res, {"owner": "property", "url": res.getUrl(), "property_id": prop.getId(), "category": cat.name}, pmeta, pkg_uid)
+                except NATIVE_ERRORS as exc:
+                    scan_errors.append({"scope": "resource_metadata", "package_uid": pkg_uid, "message": str(exc)})
+
+        referenced = bool(instances or metadata_candidates)
+        incomplete = bool(unreadable_packages or scan_errors)
+        return {
+            "targets": target_urls,
+            "instances": instances,
+            "metadata_candidates": metadata_candidates,
+            "unreadable_packages": unreadable_packages,
+            "scan_errors": scan_errors,
+            "unavailable": unavailable,
+            "referenced": referenced,
+            "dependency_scope_incomplete": incomplete,
+            "safe_to_delete": (not referenced) and (not incomplete),
+        }
+
     def op_resource_metadata_rebind(self, args):
         original = self.resource(args["resource"])
         replacement = self.resource(args["replacement"])

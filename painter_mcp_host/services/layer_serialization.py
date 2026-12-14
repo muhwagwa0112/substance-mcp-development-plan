@@ -133,7 +133,7 @@ def duplicate_group(ctx, args, original, original_nodes, signature, source_uids)
     watch = history.Watch("layer_duplicate", group=False)
     native_count = watch.stack.count()
     try:
-        job = ctx.jobs.create("layer_duplicate")
+        job = ctx.jobs.create("layer_duplicate", operation="painter_layer_duplicate")
     except Exception:
         watch.close()
         raise
@@ -222,7 +222,6 @@ def duplicate_group(ctx, args, original, original_nodes, signature, source_uids)
                 raise PainterError("copy_original_changed", "The original group changed during insertion.")
             if _portable(ctx, current_nodes) != original_properties:
                 raise PainterError("copy_original_values_changed", "An original native parameter or reference changed during duplication.")
-            ctx.registry.evidence.add("painter_layer_duplicate")
             job.succeed({"original_uid": original_uid, "independent": True,
                          "route": "python_smart_material_serialization",
                          "semantics": "Group instances retain links to corresponding new sources inside the clone; external anchor targets stay external.",

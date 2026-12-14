@@ -11,12 +11,12 @@ from PySide6.QtWidgets import QApplication, QWidget, QPushButton, QSpinBox, QCom
 from substance_painter import application, ui as painter_ui
 from painter_mcp_contract.iray import TOOLS
 from ..errors import PainterError
+from ..host_versions import require_supported
 from . import ui
 
 
 def _panel():
-    if application.version() != "12.1.5":
-        raise PainterError("ui_version_unprobed", "The Iray Qt profile is established only for Painter 12.1.5.")
+    require_supported(application.version(), "painter_iray_status")
     matches = [w for w in ui._root().findChildren(QWidget)
                if w.objectName() == "irayParametersView" and w.metaObject().className() == "Alg::IRayParametersView"]
     if len(matches) != 1:
@@ -137,11 +137,10 @@ def render(ctx, args):
     if QApplication.activeModalWidget() or QApplication.activePopupWidget():
         raise PainterError("ui_dialog_open", "Resolve the current dialog before rendering.")
     original_mode = painter_ui.get_current_mode()
-    if application.version() != "12.1.5":
-        raise PainterError("ui_version_unprobed", "The Iray Qt profile is established only for Painter 12.1.5.")
+    require_supported(application.version(), "painter_iray_render")
     controls, original_settings = {}, {}
     previous_file = (path.stat().st_mtime_ns, path.stat().st_size) if path.exists() else None
-    job = ctx.jobs.create("iray_render")
+    job = ctx.jobs.create("iray_render", operation="painter_iray_render")
     job.start()
     deadline = time.monotonic() + args.get("timeout_seconds", 120)
     state = {"dialog": None, "restored": False, "native_complete": None}
@@ -226,7 +225,6 @@ def render(ctx, args):
                       "native_render": state["native_complete"], "settings": state["used_settings"],
                       "ui_restored": args.get("restore_ui", True)}
             restore()
-            ctx.registry.evidence.add("painter_iray_render")
             job.succeed(result)
         except Exception as exc:
             fail(exc)
@@ -339,5 +337,13 @@ def render(ctx, args):
 
 
 def register(registry):
-    for descriptor, handler in zip(TOOLS, (status, settings, render)):
-        registry.add(descriptor, handler)
+    handler_map = {
+        "painter_iray_status": status,
+        "painter_iray_settings": settings,
+        "painter_iray_render": render,
+    }
+    descriptor_names = [d["name"] for d in TOOLS]
+    if len(descriptor_names) != len(set(descriptor_names)) or set(descriptor_names) != set(handler_map):
+        raise ValueError("Painter iray tool/handler mismatch.")
+    for descriptor in TOOLS:
+        registry.add(descriptor, handler_map[descriptor["name"]])

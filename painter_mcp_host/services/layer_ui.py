@@ -110,7 +110,6 @@ def duplicate(ctx, args):
                 layerstack.get_node_by_uid(uid)  # The source must still exist.
                 if "name" in args:
                     clone.set_name(args["name"])
-                ctx.registry.evidence.add("painter_layer_duplicate")
                 job.succeed({"original_uid": uid, "independent": True,
                              "checks": {"distinct_node_uids": True, "distinct_source_uids": True,
                                         "matching_node_types_and_masks": True, "native_instances": False},

@@ -120,7 +120,7 @@ def cut_paste_above(ctx, args):
     original_clipboard, _ = _clipboard_value(clipboard.mimeData(), save=True)
     watch = history.Watch("layer_move_cut_paste", group=False)
     try:
-        job = ctx.jobs.create("layer_cut_paste_above")
+        job = ctx.jobs.create("layer_cut_paste_above", operation="painter_layer_cut_paste_above")
     except Exception:
         watch.close()
         raise
@@ -224,7 +224,6 @@ def cut_paste_above(ctx, args):
             for handle in stale_handles:
                 ctx.refs.remove({"handle": handle})
             restore_clipboard()
-            ctx.registry.evidence.add("painter_layer_cut_paste_above")
             job.succeed({**details(), "changed": True, "replacement_uid": replacement, "uid_map": uid_map, "source_uid_map": source_map,
                          "old_references_invalidated": len(stale_handles), "node": layers._snapshot(ctx, layerstack.get_node_by_uid(replacement), True),
                          "checks": {"explicit_uid_replacement": True, "exact_parent_and_order": True, "matching_native_settings_and_links": True}})

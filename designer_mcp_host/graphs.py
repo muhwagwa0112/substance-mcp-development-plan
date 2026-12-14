@@ -57,10 +57,26 @@ class Graphs:
         self.editable(graph)
         if self.graph_owners.get(handle(graph), {}).get("owner") is not None:
             raise PreconditionError("nested_graph", "Delete a property graph through its owner; an owned FX-Map graph cannot be deleted independently.")
+        preflight = self.deletion_preflight(graph)
+        if preflight["referenced"]:
+            raise PreconditionError(
+                "resource_referenced",
+                "Refusing unattended deletion of a referenced graph; rebind or remove references first.",
+                preflight,
+            )
+        if preflight["dependency_scope_incomplete"]:
+            raise PreconditionError(
+                "dependency_scope_incomplete",
+                "Dependency scan scope is incomplete; refusing unattended graph deletion.",
+                preflight,
+            )
         url = graph.getUrl()
+        pkg = self.package_of(graph)
         graph.delete()
         self.ctx.refs.remove(args["graph"])
-        return {"deleted": url}
+        if hasattr(self, "invalidate_fingerprint"):
+            self.invalidate_fingerprint(package=pkg)
+        return {"deleted": url, "preflight": preflight}
 
     def op_graph_render_settings(self, args):
         graph = self.require_comp(self.graph(args["graph"]))
@@ -484,60 +500,216 @@ class Graphs:
         return {key: self.decode_property(self.prop(graph, key, "Input"), value) for key, value in values.items()}
 
     def apply_input_values(self, graph, values):
+        # Freeze props, check writability, and capture before values before any mutation (DS-01).
         props = {key: self.prop(graph, key, "Input") for key in values}
         for prop in props.values():
             self.writable_prop(graph, prop)
-        before = {key: graph.getPropertyValue(prop) for key, prop in props.items()}
+        before_native = {}
+        before_encoded = {}
+        for key, prop in props.items():
+            val = graph.getPropertyValue(prop)
+            before_native[key] = val
+            before_encoded[key] = self.codec.encode(val)
         applied = []
         try:
             for key, value in values.items():
                 applied.append(key)
                 graph.setPropertyValue(props[key], value)
+            return {key: self.codec.encode(graph.getPropertyValue(p)) for key, p in props.items()}
         except NATIVE_ERRORS as exc:
             errors = []
+            unverified_keys = []
+            remaining_inputs = {}
             for key in reversed(applied):
                 try:
-                    graph.setPropertyValue(props[key], before[key])
+                    graph.setPropertyValue(props[key], before_native[key])
                 except NATIVE_ERRORS as recovery:
-                    errors.append(str(recovery))
-            return self.failure(exc, errors)
-        return {key: self.codec.encode(graph.getPropertyValue(p)) for key, p in props.items()}
+                    errors.append(f"restore_input:{key}:{recovery}")
+            for key in applied:
+                try:
+                    actual = self.codec.encode(graph.getPropertyValue(props[key]))
+                    remaining_inputs[key] = actual
+                    if actual != before_encoded[key]:
+                        unverified_keys.append(key)
+                        errors.append(f"verify_input_mismatch:{key}")
+                except NATIVE_ERRORS as verify_exc:
+                    unverified_keys.append(key)
+                    remaining_inputs[key] = {"readback_error": str(verify_exc)}
+                    errors.append(f"verify_input_readback:{key}:{verify_exc}")
+            rolled_back = not errors and not unverified_keys
+            result = self.failure(
+                exc,
+                errors,
+                rolled_back=rolled_back,
+                auto_retry_allowed=rolled_back,
+                remaining_state={
+                    "unverified_keys": unverified_keys,
+                    "remaining_inputs": remaining_inputs,
+                } if not rolled_back else None,
+            )
+            result["recovery"]["verified"] = rolled_back
+            if not rolled_back:
+                result["recovery"]["unverified_keys"] = unverified_keys
+                result["recovery"]["remaining_inputs"] = remaining_inputs
+            return result
 
     def op_preset_write(self, args):
         graph = self.require_comp(self.graph(args["graph"]))
         self.editable(graph)
-        values = self.preset_native_values(graph, args["values"])
-        old = graph.getPreset(args["label"])
+        label = args["label"]
+        replace = bool(args.get("replace", False))
+        apply_flag = bool(args.get("apply", False))
+        apply_scope = args.get("apply_scope", "merged")
+        if apply_scope not in ("merged", "provided"):
+            raise PreconditionError("invalid_apply_scope", "apply_scope must be 'merged' or 'provided'.")
+
+        # 1. Validate inputs and freeze existing preset & target inputs BEFORE any mutation (DS-01).
+        provided_native = self.preset_native_values(graph, args["values"])
+        old = graph.getPreset(label)
         old_info = self.preset_info(old) if old is not None else None
-        final = dict(old_info["values"]) if old_info and not args.get("replace") else {}
-        final.update(args["values"])
-        final_native = self.preset_native_values(graph, final)
+        old_native = {v.getIdentifier(): v.getValue() for v in old.getInputs()} if old is not None else None
+
+        final_wire = dict(old_info["values"]) if (old_info is not None and not replace) else {}
+        final_wire.update(args["values"])
+        final_native = self.preset_native_values(graph, final_wire)
+        final_tags = args.get("tags", old_info["tags"] if old_info is not None else "")
+
+        apply_targets = {}
+        apply_props = {}
+        before_inputs_native = {}
+        before_inputs_encoded = {}
+        if apply_flag:
+            apply_targets = final_native if apply_scope == "merged" else provided_native
+            for key in apply_targets:
+                prop = self.prop(graph, key, "Input")
+                self.writable_prop(graph, prop)
+                apply_props[key] = prop
+            for key, prop in apply_props.items():
+                val = graph.getPropertyValue(prop)
+                before_inputs_native[key] = val
+                before_inputs_encoded[key] = self.codec.encode(val)
+
+        # 2. Execute preset save + optional apply + final readback in ONE atomic recovery unit.
+        preset_mutated = False
+        applied_keys = []
         try:
             if old is not None:
-                graph.deletePreset(args["label"])
-            preset = graph.newPreset(args["label"])
-            preset.setUserTags(args.get("tags", old_info["tags"] if old_info else ""))
+                preset_mutated = True
+                graph.deletePreset(label)
+            preset_mutated = True
+            preset = graph.newPreset(label)
+            if preset is None:
+                raise HostError("preset_creation_failed", "Native graph did not create preset: " + label)
+            preset.setUserTags(final_tags)
             for key, value in final_native.items():
                 preset.addInput(key, value)
+            if apply_flag:
+                for key, value in apply_targets.items():
+                    applied_keys.append(key)
+                    graph.setPropertyValue(apply_props[key], value)
+                applied_readback = {
+                    key: self.codec.encode(graph.getPropertyValue(apply_props[key]))
+                    for key in apply_targets
+                }
+            else:
+                applied_readback = None
+            preset_readback = self.preset_info(preset)
+            return {
+                "preset": preset_readback,
+                "applied": applied_readback,
+                "apply_scope": apply_scope if apply_flag else None,
+            }
         except NATIVE_ERRORS as exc:
             errors = []
+            unverified_keys = []
+            remaining_inputs = {}
+            remaining_preset = None
+
+            # Reverse-restore applied graph inputs first.
+            for key in reversed(applied_keys):
+                try:
+                    graph.setPropertyValue(apply_props[key], before_inputs_native[key])
+                except NATIVE_ERRORS as recovery:
+                    errors.append(f"restore_input:{key}:{recovery}")
+
+            # Restore prior preset (or delete newly created preset when none existed).
+            if preset_mutated:
+                try:
+                    if graph.getPreset(label) is not None:
+                        graph.deletePreset(label)
+                    if old_info is not None:
+                        restored_p = graph.newPreset(label)
+                        if restored_p is None:
+                            raise HostError("preset_restore_failed", "Native graph did not recreate original preset.")
+                        restored_p.setUserTags(old_info["tags"])
+                        for key, value in (old_native or {}).items():
+                            restored_p.addInput(key, value)
+                except NATIVE_ERRORS as recovery:
+                    errors.append(f"restore_preset:{label}:{recovery}")
+
+            # Verify input readbacks against frozen pre-mutation values.
+            for key in applied_keys:
+                try:
+                    actual = self.codec.encode(graph.getPropertyValue(apply_props[key]))
+                    remaining_inputs[key] = actual
+                    if actual != before_inputs_encoded[key]:
+                        unverified_keys.append(key)
+                        errors.append(f"verify_input_mismatch:{key}")
+                except NATIVE_ERRORS as verify_exc:
+                    unverified_keys.append(key)
+                    remaining_inputs[key] = {"readback_error": str(verify_exc)}
+                    errors.append(f"verify_input_readback:{key}:{verify_exc}")
+
+            # Verify preset readback against frozen pre-mutation preset.
+            preset_verified = False
             try:
-                if graph.getPreset(args["label"]) is not None:
-                    graph.deletePreset(args["label"])
-                if old_info:
-                    preset = graph.newPreset(args["label"])
-                    preset.setUserTags(old_info["tags"])
-                    for key, value in self.preset_native_values(graph, old_info["values"]).items():
-                        preset.addInput(key, value)
-            except NATIVE_ERRORS as recovery:
-                errors.append(str(recovery))
-            return self.failure(exc, errors)
-        applied = self.apply_input_values(graph, values) if args.get("apply") else None
-        if isinstance(applied, dict) and applied.get("status") == "partial_failure":
-            applied["changes_applied"] = True
-            applied["recovery"]["preset_written"] = args["label"]
-            return applied
-        return {"preset": self.preset_info(preset), "applied": applied}
+                observed_preset = graph.getPreset(label)
+                if old_info is None:
+                    if observed_preset is None:
+                        preset_verified = True
+                    else:
+                        try:
+                            remaining_preset = self.preset_info(observed_preset)
+                        except NATIVE_ERRORS as read_exc:
+                            remaining_preset = {"label": label, "readback_error": str(read_exc)}
+                        errors.append(f"verify_preset_still_present:{label}")
+                else:
+                    if observed_preset is None:
+                        remaining_preset = None
+                        errors.append(f"verify_preset_missing:{label}")
+                    else:
+                        observed_info = self.preset_info(observed_preset)
+                        if observed_info == old_info:
+                            preset_verified = True
+                        else:
+                            remaining_preset = observed_info
+                            errors.append(f"verify_preset_mismatch:{label}")
+            except NATIVE_ERRORS as verify_exc:
+                remaining_preset = {"label": label, "readback_error": str(verify_exc)}
+                errors.append(f"verify_preset_readback:{label}:{verify_exc}")
+
+            fully_rolled_back = (not errors) and (not unverified_keys) and preset_verified
+            remaining_state = None
+            if not fully_rolled_back:
+                remaining_state = {
+                    "remaining_preset": remaining_preset,
+                    "unverified_keys": unverified_keys,
+                    "remaining_inputs": remaining_inputs,
+                }
+            result = self.failure(
+                exc,
+                errors,
+                rolled_back=fully_rolled_back,
+                auto_retry_allowed=fully_rolled_back,
+                remaining_state=remaining_state,
+            )
+            result["recovery"]["verified"] = fully_rolled_back
+            result["recovery"]["preset_verified"] = preset_verified
+            if not fully_rolled_back:
+                result["recovery"]["remaining_preset"] = remaining_preset
+                result["recovery"]["unverified_keys"] = unverified_keys
+                result["recovery"]["remaining_inputs"] = remaining_inputs
+            return result
 
     def op_preset_delete(self, args):
         graph = self.require_comp(self.graph(args["graph"]))

@@ -1,8 +1,10 @@
-"""UV/position-to-viewport mapping over the actual open document mesh."""
+"""UV/position-to-viewport mapping over the actual open document mesh (P04)."""
+from collections import OrderedDict
 import hashlib
 import math
 from pathlib import Path
 import tempfile
+import time
 
 from substance_painter import display, export, project
 from ..errors import PainterError, PreconditionError
@@ -11,6 +13,97 @@ from . import uv_coordinates, uv_affine
 
 
 _MAX_MESH_BYTES = 32 * 1024 * 1024
+_MAX_INDEX_CACHE_ENTRIES = 4
+_INDEX_CACHE: "OrderedDict[tuple, tuple[dict, obj_geometry.MeshGeometryIndex]]" = OrderedDict()
+
+
+def invalidate_geometry_index(ctx=None):
+    """Invalidate cached MeshGeometryIndex entries (for a session/document or globally)."""
+    if ctx is None:
+        _INDEX_CACHE.clear()
+        return
+    session = getattr(ctx, "session_id", None)
+    doc = getattr(ctx, "document_id", None)
+    for key in list(_INDEX_CACHE.keys()):
+        if (session is None or key[0] == session) and (doc is None or key[1] == doc):
+            _INDEX_CACHE.pop(key, None)
+
+
+def _topology_key(stack, scene_radius):
+    material = stack.material()
+    tiles = tuple(sorted((t.u, t.v) for t in material.all_uv_tiles())) if material.has_uv_tiles() else None
+    return (
+        material.original_name,
+        tiles,
+        round(float(scene_radius), 6),
+        bool(export.scene_has_tessellation()),
+        bool(export.scene_is_triangulated()),
+    )
+
+
+def get_geometry_index(ctx, stack, *, force_refresh=False, expected_mesh_digest=None,
+                       cancel_check=None, deadline_monotonic=None):
+    """Return a cached or freshly built MeshGeometryIndex bound to (mesh_digest, document, stack, topology_key)."""
+    scene_radius = project.get_scene_bounding_box().radius
+    if not math.isfinite(scene_radius) or scene_radius <= 0:
+        raise PreconditionError("mesh_uv_scene_scale_invalid", "The native scene radius must be positive.")
+    topo_key = _topology_key(stack, scene_radius)
+    cache_key = (getattr(ctx, "session_id", None), getattr(ctx, "document_id", None), getattr(stack, "stack_id", None))
+    cached = _INDEX_CACHE.get(cache_key)
+    if not force_refresh and cached is not None:
+        cached_snap, cached_idx = cached
+        if (cached_idx.topology_key == topo_key
+                and cached_idx.document == getattr(ctx, "document_id", None)
+                and cached_idx.stack == getattr(stack, "stack_id", None)
+                and (expected_mesh_digest is None or cached_idx.mesh_digest == expected_mesh_digest)):
+            _INDEX_CACHE.move_to_end(cache_key)
+            return cached_idx, cached_snap, True
+
+    mesh, mesh_snapshot = document_mesh()
+    try:
+        index = obj_geometry.MeshGeometryIndex(
+            mesh,
+            mesh_digest=mesh_snapshot["sha256"],
+            document=getattr(ctx, "document_id", None),
+            stack=getattr(stack, "stack_id", None),
+            topology_key=topo_key,
+            coordinate_system="obj_native",
+            cancel_check=cancel_check,
+            deadline_monotonic=deadline_monotonic,
+        )
+    except obj_geometry.GeometryOperationCancelled as exc:
+        raise PainterError("mesh_geometry_cancelled", str(exc)) from exc
+    except ValueError as exc:
+        raise PreconditionError("mesh_index_budget_exceeded", str(exc)) from exc
+
+    _INDEX_CACHE[cache_key] = (mesh_snapshot, index)
+    _INDEX_CACHE.move_to_end(cache_key)
+    while len(_INDEX_CACHE) > _MAX_INDEX_CACHE_ENTRIES:
+        _INDEX_CACHE.popitem(last=False)
+    return index, mesh_snapshot, False
+
+
+def split_stroke_segments(index: obj_geometry.MeshGeometryIndex, points, material: str, *,
+                          coordinate_space="mesh_uv", protected_faces=None, camera_forward=None,
+                          brush_footprint_uv=0.0, max_samples=4096,
+                          cancel_check=None, deadline_monotonic=None):
+    """Split stroke paths via MeshGeometryIndex adjacency and reject budget overflows before input."""
+    try:
+        result = index.split_stroke_path(
+            points, material, coordinate_space=coordinate_space,
+            protected_faces=protected_faces, camera_forward=camera_forward,
+            brush_footprint_uv=brush_footprint_uv, max_samples=max_samples,
+            cancel_check=cancel_check, deadline_monotonic=deadline_monotonic,
+        )
+    except obj_geometry.GeometryOperationCancelled as exc:
+        raise PainterError("mesh_geometry_cancelled", str(exc)) from exc
+    if result.get("budget_exceeded"):
+        raise PreconditionError(
+            "mesh_path_budget_exceeded",
+            "Stroke path worst-case sampling exceeds budget; split the path within recommended_point_range before input.",
+            result,
+        )
+    return result
 
 
 def camera_state():
@@ -87,7 +180,9 @@ def require_unchanged(snapshot, viewport=None, ctx=None, frame_attempt=None):
         raise PainterError("mesh_uv_camera_changed", "The mapped camera or mesh tessellation state changed before input.")
 
 
-def map_points(ctx, stack, viewport, points, face_indices=None, coordinate_space="mesh_uv", *, framed_2d=False, frame_attempt=None, calibrating=False, mask_target=None):
+def map_points(ctx, stack, viewport, points, face_indices=None, coordinate_space="mesh_uv", *,
+               framed_2d=False, frame_attempt=None, calibrating=False, mask_target=None,
+               cancel_check=None, deadline_monotonic=None, force_refresh_mesh=False):
     if coordinate_space not in {"mesh_uv", "mesh_position"}:
         raise ValueError("Expected mesh_uv or mesh_position coordinates.")
     # The public default camera is the scene camera, not the TextureViewer
@@ -110,9 +205,10 @@ def map_points(ctx, stack, viewport, points, face_indices=None, coordinate_space
                                 "Mesh input currently requires displacement/tessellation disabled.")
     if face_indices is not None and len(face_indices) != len(points):
         raise ValueError("Face indices must contain one exported face index for every mapped point.")
-    mesh, mesh_snapshot = document_mesh()
-    if len(mesh.triangles) * len(points) > 2_000_000:
-        raise PreconditionError("mesh_uv_query_too_large", "Reduce the point count or mesh complexity; mapping is limited to two million triangle-point queries.")
+    index, mesh_snapshot, cache_hit = get_geometry_index(
+        ctx, stack, force_refresh=force_refresh_mesh,
+        cancel_check=cancel_check, deadline_monotonic=deadline_monotonic,
+    )
     material = stack.material().original_name
     native_tiles = sorted((tile.u, tile.v) for tile in stack.material().all_uv_tiles()) if stack.material().has_uv_tiles() else None
     if is_2d and framed_2d and (native_tiles is None or (0, 0) not in native_tiles):
@@ -138,15 +234,27 @@ def map_points(ctx, stack, viewport, points, face_indices=None, coordinate_space
     eye = camera["position"] if camera else None
     perspective = camera is not None and camera["projection_type"] == "Perspective"
     mapped, records = [], []
-    for index, point in enumerate(points):
-        face = face_indices[index] if face_indices is not None else None
+    for index_pt, point in enumerate(points):
+        if cancel_check is not None and cancel_check():
+            raise PainterError("mesh_geometry_cancelled", "Mesh point mapping cancelled between point chunks.")
+        if deadline_monotonic is not None and time.monotonic() >= deadline_monotonic:
+            raise PainterError("mesh_geometry_deadline_exceeded", "Mesh point mapping exceeded its deadline.")
+        face = face_indices[index_pt] if face_indices is not None else None
         try:
             if coordinate_space == "mesh_position":
-                candidates = obj_geometry.geometry_at_position(mesh, point, material, face, surface_tolerance)
+                candidates = index.geometry_at_position(
+                    point, material, face, surface_tolerance,
+                    cancel_check=cancel_check, deadline_monotonic=deadline_monotonic,
+                )
             else:
-                candidates = [{"uv": list(point), **item} for item in obj_geometry.geometry_at_uv(mesh, point, material, face)]
+                candidates = [{"uv": list(point), **item} for item in index.geometry_at_uv(
+                    point, material, face,
+                    cancel_check=cancel_check, deadline_monotonic=deadline_monotonic,
+                )]
+        except obj_geometry.GeometryOperationCancelled as exc:
+            raise PainterError("mesh_geometry_cancelled", str(exc)) from exc
         except ValueError as exc:
-            raise PreconditionError("mesh_geometry_lookup_invalid", str(exc), {"point_index": index}) from exc
+            raise PreconditionError("mesh_geometry_lookup_invalid", str(exc), {"point_index": index_pt}) from exc
         unique = []
         for candidate in candidates:
             # A triangulation diagonal can describe the same surface twice.
@@ -160,7 +268,7 @@ def map_points(ctx, stack, viewport, points, face_indices=None, coordinate_space
         if len(unique) != 1:
             raise PreconditionError(coordinate_space + ("_target_ambiguous" if unique else "_target_missing"),
                                     "Mesh input must resolve to one surface point on the target material; position input must lie on a native triangle. Use mesh_face_indices to resolve overlapping islands/surfaces.",
-                                    {"point_index": index, "requested_point": list(point), "coordinate_space": coordinate_space,
+                                    {"point_index": index_pt, "requested_point": list(point), "coordinate_space": coordinate_space,
                                      "surface_tolerance": surface_tolerance, "material": material,
                                      "candidate_face_indices": [item["face_index"] for item in unique]})
         candidate = unique[0]
@@ -171,7 +279,7 @@ def map_points(ctx, stack, viewport, points, face_indices=None, coordinate_space
         if len(tile_matches) != 1:
             raise PreconditionError("mesh_target_uv_unsupported" if not tile_matches else "mesh_uv_tile_ambiguous",
                                     "The target UV must resolve to one declared native tile. Choose a point away from a shared tile boundary.",
-                                    {"point_index": index, "face_index": candidate["face_index"], "uv": candidate["uv"]})
+                                    {"point_index": index_pt, "face_index": candidate["face_index"], "uv": candidate["uv"]})
         tile_u, tile_v = tile_matches[0]
         candidate["uv_tile"] = [tile_u, tile_v] if native_tiles is not None else None
         candidate["udim"] = 1001 + tile_u + 10 * tile_v if native_tiles is not None else None
@@ -179,7 +287,7 @@ def map_points(ctx, stack, viewport, points, face_indices=None, coordinate_space
         if is_2d:
             if framed_2d and (tile_u, tile_v) != (0, 0):
                 raise PreconditionError("uv_frame_tile_unprobed", "The fixed 2D profile is calibrated only for tile 1001; other UDIM tiles remain unsupported.",
-                                        {"point_index": index, "uv_tile": [tile_u, tile_v]})
+                                        {"point_index": index_pt, "uv_tile": [tile_u, tile_v]})
             screen = (uv_coordinates.map_uv if framed_2d else uv_affine.map_uv)(uv_frame, candidate["uv"])
             mapped.append(screen)
             records.append({"requested_point": list(point), **candidate, "viewport_point": screen})
@@ -198,15 +306,18 @@ def map_points(ctx, stack, viewport, points, face_indices=None, coordinate_space
             visible_height = height_world
         if depth <= 1e-6 or _dot(candidate["normal"], direction) >= -1e-8:
             raise PreconditionError("mesh_uv_surface_not_facing_camera", "The surface point is behind the camera or on a back-facing surface.",
-                                    {"point_index": index, "face_index": candidate["face_index"],
+                                    {"point_index": index_pt, "face_index": candidate["face_index"],
                                      "camera_basis": basis, "camera_space_depth": depth})
         # Include all materials in the depth query so another texture set
         # cannot silently occlude the target.
-        hits = obj_geometry.ray_hits(mesh, origin, direction)
+        try:
+            hits = index.ray_hits(origin, direction, cancel_check=cancel_check, deadline_monotonic=deadline_monotonic)
+        except obj_geometry.GeometryOperationCancelled as exc:
+            raise PainterError("mesh_geometry_cancelled", str(exc)) from exc
         depth_tolerance = max(1e-5, abs(distance) * 1e-6)
         if not hits or abs(hits[0]["distance"] - distance) > depth_tolerance:
             raise PreconditionError("mesh_uv_target_occluded", "Another surface occludes this point in the 3D viewport.",
-                                    {"point_index": index, "face_index": candidate["face_index"]})
+                                    {"point_index": index_pt, "face_index": candidate["face_index"]})
         # Face selection disambiguates lookup, but viewport input cannot force
         # Painter to pick one of two coincident surfaces. Every nearest hit
         # must belong to the same resolved surface candidates.
@@ -214,7 +325,7 @@ def map_points(ctx, stack, viewport, points, face_indices=None, coordinate_space
         nearest = [hit for hit in hits if abs(hit["distance"] - distance) <= depth_tolerance]
         if any(hit["material"] != material or (hit["face_index"], hit["triangle_index"]) not in surfaces for hit in nearest):
             raise PreconditionError("mesh_target_pick_ambiguous", "Native viewport picking cannot force the requested face among coincident surfaces; choose a point away from the seam/overlap.",
-                                    {"point_index": index, "face_index": candidate["face_index"],
+                                    {"point_index": index_pt, "face_index": candidate["face_index"],
                                      "nearest_faces": [{"face_index": hit["face_index"], "material": hit["material"]} for hit in nearest]})
         visible_width = visible_height * width / height
         local_x = width * (.5 + horizontal / visible_width)
@@ -222,7 +333,7 @@ def map_points(ctx, stack, viewport, points, face_indices=None, coordinate_space
         screen = [local_x / (width - 1), local_y / (height - 1)]
         if not all(0 <= value <= 1 for value in screen):
             raise PreconditionError("mesh_uv_target_offscreen", "The surface point is outside the observed 3D viewport.",
-                                    {"point_index": index, "viewport_point": screen})
+                                    {"point_index": index_pt, "viewport_point": screen})
         mapped.append(screen)
         records.append({"requested_point": list(point), **candidate, "viewport_point": screen})
     result = {"coordinate_space": coordinate_space, "profile": uv_frame["profile"] if is_2d else "native_camera_perspective" if perspective else "native_camera_orthographic", "camera": camera,
@@ -232,6 +343,8 @@ def map_points(ctx, stack, viewport, points, face_indices=None, coordinate_space
                     "viewport_size": [width, height], "material": material, "points": records,
                     "surface_tolerance": surface_tolerance if coordinate_space == "mesh_position" else None,
                     "mesh_snapshot": mesh_snapshot,
+                    "spatial_index": "aabb_bvh",
+                    "geometry_index_cache_hit": cache_hit,
                     "uv_tiles": [list(tile) for tile in native_tiles] if native_tiles is not None else None,
                     "limitations": ["Tessellation/displacement must be disabled.",
                                     "Targets must have UVs in one declared tile; intervening surfaces along a stroke are governed by native viewport painting.",

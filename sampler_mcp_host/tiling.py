@@ -69,8 +69,17 @@ class TilingService:
                for name, kind in PARAMETERS.items()}
         settings = self.json_settings(self.prepare(ctx, params, raw))
         settings["per_channel_overrides"] = self.boolean(params[OVERRIDE])
+        evidence_layers = {
+            "settings_readback_verified": True,
+            "native_ui_commit_verified": False,
+            "pointer_event_delivered": False,
+            "render_pixel_parity_verified": False,
+            "save_reopen_verified": False,
+        }
         return {"settings": settings, "detect_edges": self.boolean(params["detect_edges"]),
                 "verification_scope": "native_parameter_readback",
+                "evidence_layers": evidence_layers,
+                **evidence_layers,
                 "rendered_result_verified": False, "saved_result_verified": False}
 
     @staticmethod

@@ -5,9 +5,23 @@ from .ui_export import ExportUIService, export_items
 
 
 class ProjectCreationUIService:
+    SUPPORTED_VERSIONS = ("6.0.4", "6.0.4.0")
+
     def __init__(self, adapter):
         self.a = adapter
         self.pending = None
+
+    @classmethod
+    def require_supported_version(cls):
+        from PySide6.QtCore import QCoreApplication
+        app = QCoreApplication.instance()
+        version = app.applicationVersion() if app else None
+        if version not in cls.SUPPORTED_VERSIONS:
+            raise PreconditionError(
+                "project_creation_ui_version_unprobed",
+                "The Custom Project Qt UI wizard route is verified only for Sampler 6.0.4; refusing unprobed host version before clicking UI controls.",
+                {"host_version": version, "supported_versions": list(cls.SUPPORTED_VERSIONS), "route_kind": "version_specific_qt_ui"},
+            )
 
     context = staticmethod(ExportUIService.context)
 
@@ -36,6 +50,7 @@ class ProjectCreationUIService:
 
     def begin(self, ctx, args):
         from PySide6.QtCore import QCoreApplication
+        self.require_supported_version()
         control = ctx.refs.resolve(args["control"], "sampler_qt_control")
         root = self.context(control, "QuickStart")
         if control.role != "button" or root is None:
@@ -94,6 +109,7 @@ class ProjectCreationUIService:
 
     def model(self, ctx, args):
         from .qt_selection import select_combo
+        self.require_supported_version()
         pending = self.owned(ctx)
         control = ctx.refs.resolve(args["control"], "sampler_qt_control")
         root = self.context(control, "CreateNewMaterialDialog")
@@ -120,6 +136,7 @@ class ProjectCreationUIService:
 
     def finish(self, ctx, args):
         from PySide6.QtCore import QCoreApplication
+        self.require_supported_version()
         pending = self.owned(ctx)
         control = ctx.refs.resolve(args["control"], "sampler_qt_control")
         root = self.context(control, "CreateNewMaterialDialog")
@@ -166,7 +183,8 @@ class ProjectCreationUIService:
                         self.pending = None
                         return {"verified": True, "project_created": True, "saved": True,
                                 "path": str(target), "initial_asset_name": name, "initial_asset_count": 1,
-                                "witness": witness, "native_create_project_called": False}
+                                "witness": witness, "native_create_project_called": False,
+                                "route_kind": "version_specific_qt_ui", "reopen_persistence_verified": False}
                 finally:
                     if self.pending is not None:
                         self.a.document_state.replacement_uncertain = True

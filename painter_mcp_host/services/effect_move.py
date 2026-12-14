@@ -66,7 +66,7 @@ def move(ctx, args):
                 "node": layers._snapshot(ctx, effect, False)}
     watch = history.Watch("effect_move", group=False)
     try:
-        job = ctx.jobs.create("effect_move")
+        job = ctx.jobs.create("effect_move", operation="painter_effect_move")
     except Exception:
         watch.close()
         raise
@@ -105,7 +105,6 @@ def move(ctx, args):
             current = [node for root in layerstack.get_root_layer_nodes(stack) for node in layer_ui._subtree(root)]
             if layer_ui._source_uids(current) != sources:
                 raise PainterError("effect_move_source_changed", "A native editable source UID changed during effect movement.")
-            ctx.registry.evidence.add("painter_effect_move")
             job.succeed({**details(), "changed": True, "after_order": [node.uid() for node in region()],
                          "checks": {"preserved_node_uids": True, "preserved_parents_and_parts": True,
                                     "exact_native_order": True, "preserved_source_uids": True},

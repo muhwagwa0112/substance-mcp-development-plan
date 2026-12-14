@@ -33,14 +33,16 @@ PARAMETER_TARGET = {"layer": REF, "namespace": choice("layer", "blend"),
 TYPED_VALUE = obj({"kind": choice("bool", "int", "float", "vector", "color", "enum", "string", "path", "resource", "usage"),
                    "value": {}, "resource": REF}, ("kind",))
 PARAMETER_EDIT = obj({"namespace": choice("layer", "blend"), "path": array(STRING, 1),
-                      "value": TYPED_VALUE}, ("path", "value"))
+                      "value": TYPED_VALUE, "required": BOOL}, ("path", "value"))
 RECIPE_STEP = obj({"kind": choice("filter", "material"), "resource": REF, "name": STRING,
                    "blend_mode": STRING, "parameters": array(PARAMETER_EDIT),
                    "channels": STRINGS, "blend_channels": STRINGS}, ("kind",))
 EXPORT = obj({"path": STRING, "name": STRING, "format": STRING, "material_type": STRING,
               "preset": REF, "channels": STRINGS, "resolution": RESOLUTION,
               "physical_ratio": BOOL, "subfolder": BOOL, "overwrite": BOOL,
-              "timeout_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 86400}}, ("path",))
+              "timeout_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 86400},
+              "cancel_grace_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600},
+              "output_spec": OBJECT, "isolate_stage": BOOL}, ("path",))
 METADATA = obj({**{key: STRING for key in ("name", "author", "category", "description")},
                 "tags": STRINGS, "custom_metadata": OBJECT, "physical_size": PHYSICAL_SIZE})
 MATERIAL_INPUT = {"images": array(STRING, 1), "textures": {"type": "object", "additionalProperties": STRING},
@@ -50,4 +52,7 @@ MATERIAL_INPUT = {"images": array(STRING, 1), "textures": {"type": "object", "ad
                   "resolution_options": RESOLUTION_OPTIONS, "recipe": array(RECIPE_STEP),
                   "parameters": array(PARAMETER_EDIT), "metadata": METADATA,
                   "activate_channels": STRINGS, "deactivate_channels": STRINGS,
-                  "exports": array(EXPORT), "save_path": STRING}
+                  "exports": array(EXPORT), "save_path": STRING,
+                  "force_compute_barrier": BOOL,
+                  "compute_timeout_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 86400},
+                  "cancel_grace_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3600}}

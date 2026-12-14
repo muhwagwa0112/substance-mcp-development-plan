@@ -33,16 +33,58 @@ class Adapter(Base, Packages, Graphs, Patches, Outputs, UI, Specialized, CLIJobs
         self._callbacks, self._timers, self._cli = [], [], {}
         self._processes = []
         self._sent = {}
+        self._sent_index = {}
         self._docks = {}
+        self._verified_inventories = {}
+        self._current_request_id = None
+        self._current_operation = None
+        self._current_op_mutates = False
+        self._fp_cache = {}
+        self._fp_dirty_packages = set()
+        self._fp_dirty_graphs = set()
+        self._fp_events_trusted = False
+        self._fp_stats = {"cache_hits": 0, "cache_misses": 0, "full_scans": 0, "selective_scans": 0, "sdk_graph_captures": 0}
         self._sequence, self._events = 0, collections.deque(maxlen=1000)
         self.tools = tools()
+        self._tool_mutates = {item["name"]: bool(item.get("mutates", False)) for item in self.tools}
         self.handlers = {item["name"]: self._handler(getattr(self, "op_" + item["name"][9:])) for item in self.tools}
         try:
             self.register_callbacks()
+            self._fp_events_trusted = bool(self._callbacks)
         except NATIVE_ERRORS:
             self.close()
             raise
         install_reload_entrypoint()
+
+    def begin_request(self, request_id, operation):
+        self._current_request_id = request_id
+        self._current_operation = operation
+        self._current_op_mutates = bool(self._tool_mutates.get(operation, False))
+
+    def end_request(self):
+        self._current_request_id = None
+        self._current_operation = None
+        self._current_op_mutates = False
+
+    def invalidate_fingerprint(self, *, package=None, graph=None, all_entries=False):
+        """Selectively invalidate cached graph/package fingerprints (D07)."""
+        if all_entries or (package is None and graph is None):
+            self._fp_cache.clear()
+            self._fp_dirty_packages.clear()
+            self._fp_dirty_graphs.clear()
+            return
+        if package is not None:
+            uid = package.getUID()
+            self._fp_dirty_packages.add(uid)
+            self._fp_dirty_packages.add((uid, package.getFilePath()))
+        if graph is not None:
+            try:
+                uid = self.package_of(graph).getUID()
+                self._fp_dirty_graphs.add((uid, graph.getUrl()))
+            except NATIVE_ERRORS:
+                pass
+            if hasattr(graph, "getUrl"):
+                self._fp_dirty_graphs.add(graph.getUrl())
 
     @staticmethod
     def _handler(method):
@@ -73,6 +115,11 @@ class Adapter(Base, Packages, Graphs, Patches, Outputs, UI, Specialized, CLIJobs
             self.graph_owners.clear()
             self.object_graphs.clear()
             self._graph_definition_properties.clear()
+            # DS-08 & D07: Clear/rotate interop history and fingerprint cache on document transitions.
+            self._sent.clear()
+            if hasattr(self, "_sent_index"):
+                self._sent_index.clear()
+            self.invalidate_fingerprint(all_entries=True)
             self._owner_document_key = key
         return key
 
@@ -86,9 +133,11 @@ class Adapter(Base, Packages, Graphs, Patches, Outputs, UI, Specialized, CLIJobs
 
     @native_boundary
     def fingerprint(self):
-        # Logical state and layout are both observed so UI changes invalidate
-        # expected revisions. Texture pixels/jobs are deliberately excluded.
-        return self.document_fingerprint()
+        # D07: Use event-invalidated selective caching for read operations,
+        # enforcing mandatory full recheck before mutating operations and
+        # automatic full-scan fallback when invalidation events are absent.
+        force_full = bool(getattr(self, "_current_op_mutates", False)) or not bool(getattr(self, "_fp_events_trusted", False))
+        return self.document_fingerprint(force_full=force_full)
 
     @native_boundary
     def capabilities(self):
@@ -120,7 +169,11 @@ class Adapter(Base, Packages, Graphs, Patches, Outputs, UI, Specialized, CLIJobs
                            "current_live_environment_getter": False, "generic_drop_acceptance_is_edit_completion": False,
                            "requires": "explicit_native_Library_HDR_EXR_URI_and_viewer_target; automatic_requires_unoccluded_foreground_own_host; saved_scene_binding_and_GPU_effect_checked_separately"},
                        "undo_redo": "discovered Qt actions only; no native rollback API"},
-                "cli": self.cli_capabilities(), "interop_receipt": "native dispatch only; receiver import remains unobserved"}
+                "cli": self.cli_capabilities(),
+                "sat_runner": {"module": "designer_mcp.sat_runner", "qt_free": True, "designer_independent": True},
+                "preview_receipt": {"sources": ["live_graph", "exported_material"], "appearance_states": ["evaluated", "not_evaluated", "preview_source_mismatch"]},
+                "fingerprint_cache": {"mode": "event_invalidated_selective", "pre_mutation_recheck": True, "fallback_without_events": "full_scan"},
+                "interop_receipt": "native dispatch only; receiver import remains unobserved"}
 
     def close(self):
         owner = getattr(self, "_environment_uri_drag", None)

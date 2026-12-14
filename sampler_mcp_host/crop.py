@@ -35,12 +35,21 @@ class CropService:
     @staticmethod
     def values(params):
         matrix, offset = tuple(params["matrix"].value), tuple(params["offset"].value)
+        evidence_layers = {
+            "settings_readback_verified": True,
+            "native_ui_commit_verified": False,
+            "pointer_event_delivered": False,
+            "render_pixel_parity_verified": False,
+            "save_reopen_verified": False,
+        }
         return {"matrix": list(matrix), "offset": list(offset),
                 "filtering": params["filtering"].value,
                 "per_channel_overrides": bool(params["advanced"].value),
                 "rectangle": from_transform(matrix, offset),
                 "coordinates": "normalized_input_image_origin_top_left",
                 "verification_scope": "native_parameter_readback",
+                "evidence_layers": evidence_layers,
+                **evidence_layers,
                 "rendered_result_verified": False, "saved_result_verified": False}
 
     def get(self, ctx, args):

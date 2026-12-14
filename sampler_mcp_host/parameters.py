@@ -66,10 +66,17 @@ class ParameterService:
                 "vector" if native_type[-1:] in ("2", "3", "4") else
                 {"float": "float", "integer": "int", "string": "string"}.get(native_type, "unsupported"))
         children = list(parameter.texture_generator_parameters)
+        try:
+            current_value = self.encode_value(ctx, parameter.value)
+            readable = not bool(getattr(parameter, "write_only", False))
+        except (AttributeError, NotImplementedError):
+            current_value = None
+            readable = False
         return {"identifier": parameter.identifier, "path": path, "label": parameter.label,
                 "type": native_type, "kind": kind, "widget_type": widget, "visible": bool(parameter.visible),
+                "readable": readable,
                 "min": self.encode_value(ctx, parameter.min_value), "max": self.encode_value(ctx, parameter.max_value),
-                "default": self.encode_value(ctx, parameter.default_value), "value": self.encode_value(ctx, parameter.value),
+                "default": self.encode_value(ctx, parameter.default_value), "value": current_value,
                 "enum_values": self.a.encode(labels),
                 "enum_domain_authoritative": bool(labels),
                 "value_labels": list(parameter.value_labels()) if native_type[-1:] in ("2", "3", "4") else [],
@@ -160,16 +167,144 @@ class ParameterService:
             return tuple(value if integer else [float(item) for item in value])
         raise PreconditionError("parameter_type", "Unsupported typed parameter value.")
 
-    def assign(self, ctx, layer, edit):
-        parameter = self.resolve(layer, edit.get("namespace", "layer"), edit["path"])
+    @staticmethod
+    def _values_match(parameter, kind, expected, actual):
+        native_type = enum_name(parameter.type)
+        step = getattr(parameter, "step", None)
+        float_tol = max(1e-5, abs(step) * 0.5) if isinstance(step, (int, float)) and not isinstance(step, bool) and math.isfinite(step) and step > 0 else 1e-5
+        if kind == "bool":
+            if type(actual) not in (int, bool) or actual not in (0, 1, False, True):
+                return False, False
+            return bool(actual) is bool(expected), False
+        if kind in ("int", "enum"):
+            if isinstance(actual, bool) or type(actual) is not int:
+                return False, False
+            return actual == expected, False
+        if kind == "string":
+            return isinstance(actual, str) and actual == expected, False
+        if kind == "float":
+            if isinstance(actual, bool) or type(actual) not in (int, float) or not math.isfinite(actual):
+                return False, False
+            return math.isclose(float(actual), float(expected), rel_tol=1e-5, abs_tol=float_tol), False
+        if kind in ("vector", "color"):
+            if not isinstance(actual, (list, tuple)) or len(actual) != len(expected):
+                return False, False
+            if native_type.startswith("integer"):
+                return all(not isinstance(a, bool) and type(a) is int and a == b for a, b in zip(actual, expected)), False
+            return all(
+                not isinstance(a, bool) and type(a) in (int, float) and math.isfinite(a)
+                and math.isclose(float(a), float(b), rel_tol=1e-5, abs_tol=float_tol)
+                for a, b in zip(actual, expected)
+            ), False
+        if kind == "usage":
+            obs_id = getattr(actual, "id", actual)
+            exp_id = getattr(expected, "id", expected)
+            return obs_id == exp_id, False
+        if kind == "path":
+            if actual is None:
+                return False, True
+            return str(actual) == str(expected), False
+        if kind == "resource":
+            if actual is None:
+                return False, False
+            if actual is expected or actual == expected:
+                return True, False
+            exp_name = getattr(expected, "name", None)
+            obs_name = getattr(actual, "name", None)
+            if exp_name and obs_name:
+                return obs_name == exp_name, False
+            return False, True
+        return False, True
+
+    def assign_verified(self, ctx, layer, edit):
+        """Write a typed parameter and independently verify actual readback against requested value (S03)."""
+        namespace = edit.get("namespace", "layer")
+        path = list(edit["path"])
+        parameter = self.resolve(layer, namespace, path)
+        kind = edit["value"]["kind"]
         value = self.typed_value(ctx, parameter, edit["value"])
+        expected_encoded = self.encode_value(ctx, value)
         parameter.value = value
-        return parameter
+
+        if getattr(parameter, "write_only", False):
+            if edit.get("required"):
+                raise HostError(
+                    "parameter_applied_unverified",
+                    f"Required parameter {path} is write-only and cannot be read back for verification.",
+                    {"parameter": path, "namespace": namespace, "expected": expected_encoded,
+                     "applied_unverified": True, "automatic_retry": False},
+                )
+            return {
+                "parameter": parameter, "path": path, "namespace": namespace,
+                "expected": expected_encoded, "actual": None,
+                "value_verified": False, "applied_unverified": True,
+            }
+
+        try:
+            actual = parameter.value
+        except (AttributeError, NotImplementedError):
+            if edit.get("required"):
+                raise HostError(
+                    "parameter_applied_unverified",
+                    f"Required parameter {path} has no readable getter after assignment.",
+                    {"parameter": path, "namespace": namespace, "expected": expected_encoded,
+                     "applied_unverified": True, "automatic_retry": False},
+                )
+            return {
+                "parameter": parameter, "path": path, "namespace": namespace,
+                "expected": expected_encoded, "actual": None,
+                "value_verified": False, "applied_unverified": True,
+            }
+
+        matched, unverified = self._values_match(parameter, kind, value, actual)
+        actual_encoded = self.encode_value(ctx, actual)
+        if unverified:
+            if edit.get("required"):
+                raise HostError(
+                    "parameter_applied_unverified",
+                    f"Required parameter {path} readback could not be verified authoritatively.",
+                    {"parameter": path, "namespace": namespace, "expected": expected_encoded,
+                     "actual": actual_encoded, "applied_unverified": True, "automatic_retry": False},
+                )
+            return {
+                "parameter": parameter, "path": path, "namespace": namespace,
+                "expected": expected_encoded, "actual": actual_encoded,
+                "value_verified": False, "applied_unverified": True,
+            }
+        if not matched:
+            raise HostError(
+                "parameter_value_mismatch",
+                f"Native parameter {path} readback differs from requested value (silent clamp or ignored write detected).",
+                {
+                    "parameter": path,
+                    "namespace": namespace,
+                    "kind": kind,
+                    "expected": expected_encoded,
+                    "actual": actual_encoded,
+                    "applied_unverified": False,
+                    "automatic_retry": False,
+                },
+            )
+        return {
+            "parameter": parameter, "path": path, "namespace": namespace,
+            "expected": expected_encoded, "actual": actual_encoded,
+            "value_verified": True, "applied_unverified": False,
+        }
+
+    def assign(self, ctx, layer, edit):
+        return self.assign_verified(ctx, layer, edit)["parameter"]
 
     def set(self, ctx, args):
         layer = self.a.layers.resolve(ctx, args["layer"])
-        parameter = self.assign(ctx, layer.native, args)
-        return self.describe(ctx, parameter, args["path"])
+        info = self.assign_verified(ctx, layer.native, args)
+        described = self.describe(ctx, info["parameter"], args["path"])
+        described.update({
+            "value_verified": info["value_verified"],
+            "applied_unverified": info["applied_unverified"],
+            "expected": info["expected"],
+            "actual": info["actual"],
+        })
+        return described
 
     def action(self, ctx, args):
         layer = self.a.layers.resolve(ctx, args["layer"])

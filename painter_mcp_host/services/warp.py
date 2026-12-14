@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QLineEdit, QMenu, QToolButton, QWidg
 from substance_painter import application, layerstack, project, textureset, ui as painter_ui
 from painter_mcp_contract.warp import TOOLS
 from ..errors import PainterError, PreconditionError
+from ..host_versions import require_supported
 from . import history, layers, ui, uv_coordinates
 
 FIELDS = ("linked", "rows", "columns", "automatic_tangents")
@@ -15,8 +16,7 @@ LABELS = {"rows": {"Rows", "Row", "\ud589"}, "columns": {"Columns", "Column", "\
 
 
 def _target(ctx, args):
-    if application.version() != "12.1.5":
-        raise PainterError("ui_version_unprobed", "The Warp UI profile is established only for Painter 12.1.5.")
+    require_supported(application.version(), "painter_warp_grid_status")
     node = layers._node(ctx, args["node"], (layerstack.FillLayerNode, layerstack.FillEffectNode))
     _selection(node.uid(), node.get_stack().stack_id)
     return node
@@ -135,7 +135,8 @@ def _grid_job(ctx, args, requested):
     button, menu, panel = _panel()
     watch = history.Watch("Warp grid settings", group=False)
     try:
-        job = ctx.jobs.create("warp_grid_settings" if requested else "warp_grid_observe")
+        job = ctx.jobs.create("warp_grid_settings" if requested else "warp_grid_observe",
+                              operation="painter_warp_grid_settings" if requested else "painter_warp_grid_status")
     except Exception:
         watch.close()
         raise
@@ -233,7 +234,6 @@ def _grid_job(ctx, args, requested):
                 return
             close_menu()
             after["menu_visible"] = menu.isVisible()
-            ctx.registry.evidence.add("painter_warp_grid_settings" if requested else "painter_warp_grid_status")
             job.succeed(data(after))
         except Exception as exc:
             close_menu()

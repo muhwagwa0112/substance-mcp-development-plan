@@ -417,11 +417,39 @@ class Base:
             raise PreconditionError("overwrite_required", "Output exists; explicit overwrite is required.")
         return str(path)
 
-    def failure(self, exc, rollback_errors, before=None):
+    def failure(self, exc, rollback_errors, before=None, *, rolled_back=None, remaining_diff=None,
+                new_references=None, auto_retry_allowed=None, remaining_state=None):
         code = getattr(exc, "mErrorCode", None)
-        return {"status": "partial_failure", "changes_applied": "unknown" if rollback_errors else False,
-                "error": {"code": getattr(exc, "code", "native_failure"), "message": str(exc),
-                          "data": {"native_code": code.name if code else None, "trace": own_trace(exc),
-                                   "context": getattr(exc, "data", None)}},
-                "recovery": {"rolled_back": not rollback_errors, "errors": rollback_errors, "before": before,
-                             "native_ids_preserved": False if before else None}}
+        rb = (not rollback_errors) if rolled_back is None else rolled_back
+        changes_applied = False if (rb is True and not rollback_errors) else "unknown"
+        recovery = {
+            "rolled_back": rb,
+            "errors": list(rollback_errors),
+            "before": before,
+            "native_ids_preserved": False if before else None,
+        }
+        if remaining_diff is not None:
+            recovery["remaining_diff"] = remaining_diff
+        if new_references is not None:
+            recovery["new_references"] = new_references
+            recovery["previous_refs_invalidated"] = True
+        if auto_retry_allowed is not None:
+            recovery["auto_retry_allowed"] = auto_retry_allowed
+        elif rb is not True or rollback_errors:
+            recovery["auto_retry_allowed"] = False
+        if remaining_state is not None:
+            recovery["remaining_state"] = remaining_state
+        return {
+            "status": "partial_failure",
+            "changes_applied": changes_applied,
+            "error": {
+                "code": getattr(exc, "code", "native_failure"),
+                "message": str(exc),
+                "data": {
+                    "native_code": code.name if code else None,
+                    "trace": own_trace(exc),
+                    "context": getattr(exc, "data", None),
+                },
+            },
+            "recovery": recovery,
+        }

@@ -9,12 +9,12 @@ from PySide6.QtGui import QAction
 from substance_painter import application, project, ui as painter_ui
 from painter_mcp_contract.history import TOOLS
 from ..errors import PainterError, PreconditionError
+from ..host_versions import require_supported
 from . import ui
 
 
 def _stack():
-    if application.version() != "12.1.5":
-        raise PainterError("ui_version_unprobed", "The native history profile is established only for Painter 12.1.5.")
+    require_supported(application.version(), "painter_history_status")
     views = [w for w in ui._root().findChildren(QUndoView) if w.objectName() == "history"]
     if len(views) != 1 or views[0].stack() is None:
         raise PainterError("history_unavailable", "Expected one observed native history view with a stack.")
@@ -200,7 +200,7 @@ def _perform(ctx, args, action):
         temp.cleanup()
         raise
     try:
-        job = ctx.jobs.create("history_" + action)
+        job = ctx.jobs.create("history_" + action, operation="painter_history_" + action)
     except Exception:
         watch.close()
         temp.cleanup()
@@ -229,7 +229,6 @@ def _perform(ctx, args, action):
             if result["sha256"] != expected:
                 raise PainterError("history_pixels_mismatch", "The target raster did not return to the identified stroke state.")
             owned.state = "undone" if action == "undo" else "applied"
-            ctx.registry.evidence.add("painter_history_" + action)
             job.succeed({"action": action, "uid": owned.uid, "native_index": stack.index(),
                          "native_child_count": len(owned.command_tree.children),
                          "native_command_count": owned.command_tree.count(),

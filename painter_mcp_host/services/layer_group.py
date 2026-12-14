@@ -45,7 +45,7 @@ def group(ctx, args):
     shapes = {node.uid(): layer_ui._signature(layer_ui._subtree(node)) for node in nodes}
     watch = history.Watch("layer_group", group=False)
     try:
-        job = ctx.jobs.create("layer_group")
+        job = ctx.jobs.create("layer_group", operation="painter_layer_group")
     except Exception:
         watch.close()
         raise
@@ -122,7 +122,6 @@ def group(ctx, args):
                     raise PainterError("group_result_mismatch", "A selected subtree's types or masks changed.", {"uid": uid})
             if "name" in args:
                 folder.set_name(args["name"])
-            ctx.registry.evidence.add("painter_layer_group")
             job.succeed({"group": layers._snapshot(ctx, folder, True),
                          "route": "native_attached_layer_action",
                          "child_uids": actual_children, "original_parent_uid": parent_uid,

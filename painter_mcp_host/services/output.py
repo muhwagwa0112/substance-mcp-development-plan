@@ -10,9 +10,13 @@ from __future__ import annotations
 import hashlib
 import importlib
 import math
+import os
 from pathlib import Path
 
 from painter_mcp_contract.output import TOOLS
+from substance_mcp_common.jobs import TERMINAL
+from substance_mcp_common.output_spec import inspect_image_header
+from ..errors import PainterError, PreconditionError
 
 
 _CAMERA_FIELDS = (
@@ -162,7 +166,18 @@ def _path(value):
     return str(result)
 
 
-def _file(path, *, sha256=False):
+_MESH_EXTENSIONS = frozenset({".usd", ".obj", ".fbx", ".dae", ".ply", ".gltf", ".glb"})
+
+
+def _norm_path(value):
+    try:
+        resolved = Path(str(value)).expanduser().resolve()
+    except OSError:
+        resolved = Path(str(value)).expanduser()
+    return os.path.normcase(os.path.normpath(str(resolved)))
+
+
+def _file(path, *, sha256=False, inspect_header=False):
     result = {"path": str(path), "exists": False, "is_file": False}
     try:
         file_path = Path(path)
@@ -179,18 +194,57 @@ def _file(path, *, sha256=False):
         pass
     except OSError as exc:
         result["error"] = {"code": type(exc).__name__, "message": str(exc)}
+    result["file_existence_verified"] = _usable(result)
+    if inspect_header:
+        ext = Path(str(path)).suffix.lower()
+        if not result["file_existence_verified"]:
+            result["header_verified"] = False
+            result["pixel_payload_verified"] = False
+        elif ext in _MESH_EXTENSIONS:
+            result["header_verified"] = False
+            result["pixel_payload_verified"] = False
+            result["header"] = {"reader": "mesh_not_image", "header_verified": False, "pixel_payload_verified": False}
+        else:
+            header = inspect_image_header(path)
+            result["header_verified"] = bool(header.get("header_verified", False))
+            result["pixel_payload_verified"] = False
+            result["header"] = {**header, "errors": list(header.get("errors") or ())}
     return result
 
 
-def _files(paths, before=None):
+def _files(paths, before=None, *, sha256=False, inspect_headers=False):
     result = []
+    before_by_norm = {_norm_path(k): v for k, v in before.items()} if before is not None else None
     for path in dict.fromkeys(paths):
-        item = _file(path)
-        if before is not None and path in before:
-            old = before[path]
-            item["existed_before"] = old["exists"]
-            item["changed"] = (item.get("is_file"), item.get("size"), item.get("mtime_ns")) != (
-                old.get("is_file"), old.get("size"), old.get("mtime_ns"))
+        item = _file(path, sha256=sha256, inspect_header=inspect_headers)
+        if before is not None:
+            old = before.get(path)
+            if old is None and before_by_norm is not None:
+                old = before_by_norm.get(_norm_path(path))
+            if old is not None:
+                item["existed_before"] = bool(old.get("exists"))
+                if old.get("exists"):
+                    digest_changed = (
+                        item.get("sha256") != old.get("sha256")
+                        if ("sha256" in item and "sha256" in old) else False
+                    )
+                    mtime_changed = item.get("mtime_ns") != old.get("mtime_ns")
+                    size_changed = item.get("size") != old.get("size")
+                    item["digest_changed"] = bool(digest_changed)
+                    item["mtime_changed"] = bool(mtime_changed)
+                    item["changed"] = bool(
+                        item.get("is_file") != old.get("is_file")
+                        or size_changed or mtime_changed or digest_changed
+                    )
+                    item["freshness"] = (
+                        "fresh" if (item["file_existence_verified"] and item["changed"])
+                        else ("unchanged_unconfirmed" if item["file_existence_verified"] else "missing")
+                    )
+                else:
+                    item["digest_changed"] = bool(item["file_existence_verified"])
+                    item["mtime_changed"] = bool(item["file_existence_verified"])
+                    item["changed"] = bool(item["file_existence_verified"])
+                    item["freshness"] = "fresh" if item["file_existence_verified"] else "missing"
         result.append(item)
     return result
 
@@ -219,25 +273,77 @@ def _partial(data, code, message):
     return {"status": "partial_failure", "data": data, "error": {"code": code, "message": message}}
 
 
-def _export_outcome(data, *, native_ok, expected, reported, before=None, error=None, require_change=False):
-    paths = list(dict.fromkeys([*expected, *reported]))
-    data["files"] = _files(paths, before)
-    reported_set = set(reported)
-    data["missing_outputs"] = [item["path"] for item in data["files"]
-                               if not _usable(item) or item["path"] not in reported_set]
-    data["exported_file_count"] = sum(_usable(item) and item["path"] in reported_set
-                                      for item in data["files"])
+def _export_outcome(data, *, native_ok, expected, reported, before=None, error=None,
+                    require_change=False, inspect_headers=True):
+    expected_list = list(dict.fromkeys(expected or []))
+    reported_list = list(dict.fromkeys(reported or []))
+    if not expected_list:
+        data["files"] = _files(reported_list, before, sha256=True, inspect_headers=inspect_headers)
+        data["missing_outputs"] = []
+        data["unexpected_outputs"] = reported_list
+        data["fresh_outputs"] = []
+        data["unchanged_unconfirmed_outputs"] = []
+        data["exported_file_count"] = 0
+        data["verification"] = {
+            "file_existence_verified": False,
+            "header_verified": False,
+            "pixel_payload_verified": False,
+            "all_outputs_fresh": False,
+            "output_freshness": "none",
+        }
+        return _partial(data, "no_outputs", "Export configuration resolved to zero expected output files.")
+
+    paths = list(dict.fromkeys([*expected_list, *reported_list]))
+    data["files"] = _files(paths, before, sha256=True, inspect_headers=inspect_headers)
+    expected_norm = {_norm_path(p) for p in expected_list}
+    reported_norm = {_norm_path(p) for p in reported_list}
+
+    expected_items = [item for item in data["files"] if _norm_path(item["path"]) in expected_norm]
+    data["missing_outputs"] = [
+        item["path"] for item in expected_items
+        if not _usable(item) or _norm_path(item["path"]) not in reported_norm
+    ]
+    data["unexpected_outputs"] = [
+        p for p in reported_list if _norm_path(p) not in expected_norm
+    ]
+    data["fresh_outputs"] = [
+        item["path"] for item in expected_items if item.get("freshness") == "fresh"
+    ]
+    data["unchanged_unconfirmed_outputs"] = [
+        item["path"] for item in expected_items if item.get("freshness") == "unchanged_unconfirmed"
+    ]
+    data["exported_file_count"] = sum(
+        _usable(item) and _norm_path(item["path"]) in reported_norm for item in expected_items
+    )
+    all_exist = bool(expected_items) and all(item.get("file_existence_verified") for item in expected_items)
+    all_headers = bool(expected_items) and all(item.get("header_verified") for item in expected_items)
+    all_fresh = (
+        bool(expected_items)
+        and not data["unchanged_unconfirmed_outputs"]
+        and len(data["fresh_outputs"]) == len(expected_items)
+    )
+    data["verification"] = {
+        "file_existence_verified": all_exist,
+        "header_verified": all_headers,
+        "pixel_payload_verified": False,
+        "all_outputs_fresh": all_fresh,
+        "output_freshness": (
+            "fresh" if all_fresh else ("unchanged_unconfirmed" if data["unchanged_unconfirmed_outputs"] else "incomplete")
+        ),
+    }
     if error:
         return _partial(data, "export_failed", str(error))
     if not native_ok:
         return _partial(data, "export_incomplete", data.get("message") or "Painter did not report export success")
+    if not reported_list:
+        return _partial(data, "output_mismatch", "Native export reported zero output files for expected outputs.")
     if data["missing_outputs"]:
         return _partial(data, "output_files_missing", "Some expected files were not reported as exported or are missing/empty/unreadable")
-    if require_change:
-        unchanged = [item["path"] for item in data["files"] if not item.get("changed", False)]
-        if unchanged:
-            data["unconfirmed_outputs"] = unchanged
-            return _partial(data, "output_write_unconfirmed", "Native void operation returned but some existing files have no observed change")
+    if data["unexpected_outputs"]:
+        return _partial(data, "output_files_mismatch", "Native export reported unexpected output files that do not match the expected output list.")
+    if require_change and data["unchanged_unconfirmed_outputs"]:
+        data["unconfirmed_outputs"] = list(data["unchanged_unconfirmed_outputs"])
+        return _partial(data, "output_write_unconfirmed", "Native void operation returned but some existing files have no observed change")
     return data
 
 
@@ -248,16 +354,18 @@ def _enum_members(cls):
     return [{"name": name} for name in names]
 
 
-def _export_job(ctx, args, kind, perform, accepted):
+def _export_job(ctx, args, kind, perform, accepted, *, operation=None):
     if not args.get("async", True):
         return perform(None)
     from PySide6.QtCore import QTimer
     document = ctx.document_id
-    job = ctx.jobs.create(kind)
+    job = ctx.jobs.create(kind, operation=operation or getattr(ctx, "current_operation", None))
     job.start()
     job.update(data=accepted)
 
     def run():
+        if job.state in TERMINAL:
+            return
         try:
             if ctx.document_id != document:
                 job.fail("document_changed", "Document changed before export started")
@@ -281,6 +389,7 @@ def _export_job(ctx, args, kind, perform, accepted):
     timer = QTimer()
     timer.setSingleShot(True)
     timer.timeout.connect(run)
+    job._export_timer = timer
     # Bound cleanup callbacks retain the timer and prevent queued export after
     # bridge shutdown or document invalidation.
     job.add_cleanup(timer.stop)
@@ -352,11 +461,13 @@ def _texture_config(args):
 
 
 def _guarded_write(args, paths, perform):
+    expected = list(paths())
+    if not expected:
+        raise PreconditionError("no_outputs", "Export configuration resolves to zero expected output files.")
     if not args.get("overwrite", False):
-        existing = [str(path) for path in paths() if Path(path).exists()]
+        existing = [str(path) for path in expected if Path(path).exists()]
         if existing:
-            from ..errors import PainterError
-            raise PainterError("file_exists", "Set overwrite=true to replace output files.", {"paths": existing})
+            raise PreconditionError("file_exists", "Set overwrite=true to replace output files.", {"paths": existing})
     return perform()
 
 
@@ -370,16 +481,28 @@ def export_textures(ctx, args):
     _ready(ctx)
     config = _texture_config(args)
     export = _native("export")
+    # PNT-06: Reject empty expected output sets and overwrite violations BEFORE starting native export.
+    initial_expected = _texture_paths(export.list_project_textures(config))
+    if not initial_expected:
+        raise PreconditionError("no_outputs", "Texture export configuration resolves to zero expected output files.")
+    if not args.get("overwrite", False):
+        existing = [str(path) for path in initial_expected if Path(path).exists()]
+        if existing:
+            raise PreconditionError("file_exists", "Set overwrite=true to replace output files.", {"paths": existing})
     return _export_job(ctx, args, "texture_export", lambda job: _guarded_write(args,
                        lambda: _texture_paths(export.list_project_textures(config)),
                        lambda: _export_textures(ctx, export, config, job)),
-                       {"export_path": config.get("exportPath"), "native_cancellation": False})
+                       {"export_path": config.get("exportPath"), "expected_count": len(initial_expected),
+                        "native_cancellation": False},
+                       operation="painter_export_textures")
 
 
 def _export_textures(ctx, export, config, job):
     expected = export.list_project_textures(config)
     expected_paths = _texture_paths(expected)
-    before = {path: _file(path) for path in expected_paths}
+    if not expected_paths:
+        raise PreconditionError("no_outputs", "Texture export configuration resolves to zero expected output files.")
+    before = {path: _file(path, sha256=True) for path in expected_paths}
     observed = {}
     event = _native("event")
 
@@ -433,24 +556,28 @@ def export_mesh(ctx, args):
     _ready(ctx)
     path = _path(args["path"])
     if Path(path).suffix.lower() not in {".usd", ".obj", ".fbx", ".dae", ".ply", ".gltf"}:
-        raise ValueError("Mesh output extension is not supported by the documented export API")
+        raise PreconditionError("invalid_mesh_extension", "Mesh output extension is not supported by the documented export API")
     option = _enum(ctx, args.get("option", "BaseMesh"), "export", "MeshExportOption")
+    if not args.get("overwrite", False) and Path(path).exists():
+        raise PreconditionError("file_exists", "Set overwrite=true to replace output files.", {"paths": [path]})
     export = _native("export")
     return _export_job(ctx, args, "mesh_export", lambda job: _guarded_write(args, lambda: [path],
                        lambda: _export_mesh(ctx, export, path, option)),
-                       {"path": path, "option": ctx.encode(option), "native_cancellation": False})
+                       {"path": path, "option": ctx.encode(option), "native_cancellation": False},
+                       operation="painter_export_mesh")
 
 
 def _export_mesh(ctx, export, path, option):
-    before = {path: _file(path)}
+    before = {path: _file(path, sha256=True)}
     try:
         result = export.export_mesh(path, option)
     except Exception as exc:
         return _export_outcome({"native_status": "Error", "message": str(exc), "option": ctx.encode(option)},
-                               native_ok=False, expected=[path], reported=[], before=before, error=exc)
+                               native_ok=False, expected=[path], reported=[], before=before, error=exc, inspect_headers=False)
     return _export_outcome({"native_status": ctx.encode(result.status), "message": result.message, "option": ctx.encode(option)},
                            native_ok=result.status == export.ExportStatus.Success, expected=[path],
-                           reported=[path] if result.status == export.ExportStatus.Success else [], before=before)
+                           reported=[path] if result.status == export.ExportStatus.Success else [],
+                           before=before, inspect_headers=False)
 
 
 def output_files(ctx, args):
@@ -492,12 +619,13 @@ def export_map(ctx, args):
         raise ValueError("data_path entries must be texture/layer/map names or a native integer layer UID")
     return _export_job(ctx, args, "map_export", lambda job: _guarded_write(args, lambda: [payload["path"]],
                        lambda: _export_map(payload)),
-                       {"path": payload["path"], "kind": payload["kind"], "native_cancellation": False})
+                       {"path": payload["path"], "kind": payload["kind"], "native_cancellation": False},
+                       operation="painter_export_map")
 
 
 def _export_map(payload):
     path = payload["path"]
-    before = {path: _file(path)}
+    before = {path: _file(path, sha256=True)}
     try:
         result = _js("export_map", payload)
     except Exception as exc:
@@ -516,16 +644,27 @@ def export_document_maps_preview(ctx, args):
 def export_document_maps(ctx, args):
     _ready(ctx)
     payload = _map_args(args)
+    initial_expected = _map_paths(_js("document_maps_preview", payload))
+    if not initial_expected:
+        raise PreconditionError("no_outputs", "Document maps export configuration resolves to zero expected output files.")
+    if not args.get("overwrite", False):
+        existing = [str(path) for path in initial_expected if Path(path).exists()]
+        if existing:
+            raise PreconditionError("file_exists", "Set overwrite=true to replace output files.", {"paths": existing})
     return _export_job(ctx, args, "document_maps_export", lambda job: _guarded_write(args,
                        lambda: _map_paths(_js("document_maps_preview", payload)),
                        lambda: _export_document_maps(payload)),
-                       {"path": payload["path"], "preset": payload["preset"], "native_cancellation": False})
+                       {"path": payload["path"], "preset": payload["preset"], "expected_count": len(initial_expected),
+                        "native_cancellation": False},
+                       operation="painter_export_document_maps")
 
 
 def _export_document_maps(payload):
     expected = _js("document_maps_preview", payload)
     expected_paths = _map_paths(expected)
-    before = {path: _file(path) for path in expected_paths}
+    if not expected_paths:
+        raise PreconditionError("no_outputs", "Document maps export configuration resolves to zero expected output files.")
+    before = {path: _file(path, sha256=True) for path in expected_paths}
     try:
         result = _js("document_maps_export", payload)
     except Exception as exc:

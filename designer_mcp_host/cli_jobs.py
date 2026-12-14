@@ -2,8 +2,19 @@
 
 Only fixed installed executables and documented argument builders are exposed.
 No shell, executable path, Python expression, or free-form argv is accepted.
+
+Implements:
+- DS-03: Pre-computed expected outputs, collision/missing/extra/empty/format rejection
+- DS-04: Lossless full-stream log collection & inventory completeness enforcement
+- DS-05: Strict finite JSON & non-bool numeric option validation + pinned plan digests
+- DS-06: Atomic no-clobber hardlink publish & external-change-safe rollback
+- DS-09: Single overall deadline timer from acceptance & single terminal state guarantee
+- D03: Isolated staged baker plan copy preserving relative input semantics
+- D04: Per-entry/per-output sbsrender typed options wired to common build_sbsrender_argv
 """
+import dataclasses
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -12,65 +23,61 @@ import re
 import shutil
 import tempfile
 
+from designer_mcp_contract.sat_plans import (
+    BAKERS,
+    BAKER_OPTIONS,
+    FORMATS,
+    basename_arg,
+    build_baker_output_spec,
+    build_designer_render_argv,
+    parse_archive_inventory,
+    resolve_designer_baker_plan,
+    resolve_render_expected_outputs,
+    sat_artifact_reader,
+    text_arg,
+    validate_baker_option,
+)
+from substance_mcp_common.artifacts import (
+    atomic_publish_file,
+    prepare_artifact_set,
+    publish_artifact_set,
+    verify_staged_set,
+)
 from substance_mcp_common.errors import HostError, PreconditionError
+from substance_mcp_common.output_spec import MaterialOutputSpec, OutputEntry, observe_artifact
+from substance_mcp_common.sat import format_numeric_option, strict_json_loads, validate_finite_tree
 from .base import NATIVE_ERRORS
 from .diagnostics import own_trace
 
-
-BAKERS = ("AmbientOcclusion.Raytraced", "Color.Raytraced", "Curvature.Raytraced", "Height.Raytraced",
-          "Normal.BentNormals", "Normal.Raytraced", "Normal.TangentToWorld", "Normal.WorldToTangent",
-          "Opacity.Raytraced", "Position.Rasterised", "Position.Raytraced", "TextureTransfer.Raytraced", "Thickness.Raytraced")
-FORMATS = ("png", "tif", "tiff", "exr", "tga", "jpg", "jpeg", "bmp", "hdr", "dds", "webp", "surface")
-BAKER_OPTIONS = {
-    "projection.max_depth": "number", "projection.max_height": "number", "projection.normalized_distance": "bool",
-    "projection.cull_backfaces": "bool", "projection.mesh_match_mode": "string", "projection.hit_strategy": "string",
-    "projection.sampling_rate": "string", "projection.smooth_normals": "bool", "projection.offset_map_path": "path",
-    "projection.skew_map_path": "path", "projection.skew_map_invert": "bool", "use_cage": "bool", "cage_scene_path": "path",
-    "use_lowdef_as_highdef": "bool", "skew_correction": "bool", "padding_radius": "uint", "udim": "uint",
-    "base.uv_set": "uint", "recompute_tangents": "bool", "per_fragment_binormal": "bool", "enable_mip_diffusion": "bool",
-    "name_filtering_mode": "string", "name_suffix_high": "string", "name_suffix_low": "string",
-    "normal_map_orientation": "string", "normal_map_space": "string", "normal_map_path": "path",
-    "output_texture_orientation": "string", "source_texture_path": "path", "source_texture_isnormal": "bool",
-    "source_texture_space": "string", "attenuation": "string", "culling_mode": "string", "enable_ground_plane": "bool",
-    "ground_offset": "number", "color_source": "string", "color_generator": "string", "maximize_range": "string",
-    "secondary.max_distance": "number", "secondary.min_distance": "number", "secondary.normalized_distance": "bool",
-    "secondary.mesh_match_mode": "string", "secondary.sample_count": "uint", "secondary.sample_distribution": "string",
-    "secondary.spread_angle": "number", "texture_cache_size": "uint",
-    "mode": "string", "axis": "string", "normalization": "string", "normalization_scale": "string",
-}
+MAX_CLI_LOG_BYTES = 32 * 1024 * 1024
+INLINE_LOG_PREVIEW_CHARS = 131072
 
 
 def text(value, name="value"):
-    if not isinstance(value, str) or not value or "\0" in value:
-        raise PreconditionError("invalid_cli_argument", name + " must be a nonempty string without NUL.")
-    return value
+    return text_arg(value, name)
 
 
-def numeric(value):
-    if type(value) is bool:
-        return "1" if value else "0"
-    if type(value) not in (int, float) or not math.isfinite(value):
-        raise PreconditionError("invalid_cli_number", "CLI numeric values must be finite numbers or booleans.")
-    return str(value)
+def numeric(value, name="value"):
+    """Strictly validate finite numeric CLI value, rejecting booleans (DS-05)."""
+    return format_numeric_option(value, name)
 
 
 def basename(value):
-    value = text(value, "output_name")
-    if any(c in value for c in '/\\:\0') or value in (".", ".."):
-        raise PreconditionError("invalid_output_name", "Output name must not contain a path.")
-    return value
+    return basename_arg(value)
 
 
-def native_report(stdout):
-    # CLI logging may precede its JSON report. Only accept a complete final
-    # JSON document, retaining the untouched stdout alongside it.
+def native_report(stdout, *, truncated: bool = False):
+    """Parse complete final JSON document; refuse when stdout was truncated (DS-04)."""
+    if truncated:
+        return None
     decoder = json.JSONDecoder()
     for match in re.finditer(r"(?m)^[\[{]", stdout):
         try:
             value, end = decoder.raw_decode(stdout, match.start())
             if not stdout[end:].strip():
+                validate_finite_tree(value, "native_report")
                 return value
-        except ValueError:
+        except (ValueError, PreconditionError):
             continue
     return None
 
@@ -87,34 +94,9 @@ def finite_json_number(value):
     raise ValueError("Non-finite JSON number: " + value)
 
 
-def archive_info(stdout):
-    """Parse the installed renderer's text inventory without inventing defaults."""
-    graphs, unknown, graph = [], [], None
-    for line in stdout.splitlines():
-        text_line = line.strip()
-        if not text_line:
-            continue
-        if text_line.startswith("GRAPH-URL "):
-            graph = {"url": text_line[10:], "inputs": [], "outputs": [], "presets": []}
-            graphs.append(graph)
-        elif graph is not None and text_line.startswith("INPUT "):
-            parts = text_line[6:].split(None, 1)
-            if len(parts) == 2:
-                graph["inputs"].append({"identifier": parts[0], "native_type": parts[1]})
-            else:
-                unknown.append(line)
-        elif graph is not None and text_line.startswith("OUTPUT "):
-            parts = text_line[7:].split(None, 1)
-            if parts:
-                graph["outputs"].append({"identifier": parts[0], "usage_text": parts[1] if len(parts) > 1 else None})
-            else:
-                unknown.append(line)
-        elif graph is not None and text_line.startswith("PRESET "):
-            graph["presets"].append(text_line[7:])
-        else:
-            unknown.append(line)
-    return {"graphs": graphs, "unparsed_lines": unknown,
-            "scope": "native_renderer_text_inventory; defaults_ranges_and_parameter_values_not_reported"}
+def archive_info(stdout_or_bytes, *, truncated: bool = False):
+    """Parse full `sbsrender info` inventory losslessly with completeness status (DS-04)."""
+    return parse_archive_inventory(stdout_or_bytes, truncated=truncated)
 
 
 class CLIJobs:
@@ -141,172 +123,478 @@ class CLIJobs:
             result += ["--alias", name + "://" + str(path)]
         return result
 
-    def cli_stage(self, directory, suffixes, *, filename=None, overwrite=False):
+    def cli_stage(
+        self,
+        directory,
+        suffixes,
+        *,
+        filename=None,
+        overwrite=False,
+        expected_spec: MaterialOutputSpec | None = None,
+        ambiguous_selection: bool = False,
+        plan_temp_dir: Path | None = None,
+    ):
+        directory = Path(directory).resolve()
+        if expected_spec is not None:
+            artifact_set = prepare_artifact_set(
+                directory,
+                expected_spec.entries,
+                overwrite=overwrite,
+                spec=expected_spec,
+            )
+            return {
+                "directory": directory,
+                "stage": artifact_set.stage_dir,
+                "suffixes": tuple(suffixes),
+                "filename": filename,
+                "overwrite": bool(overwrite),
+                "artifact_set": artifact_set,
+                "spec": expected_spec,
+                "ambiguous_selection": bool(ambiguous_selection),
+                "plan_temp_dir": plan_temp_dir,
+                "published": [],
+            }
         if filename is not None:
-            self.file_path(str(directory / filename), overwrite=overwrite)
+            fmt = Path(filename).suffix.lstrip(".").lower() or None
+            single_spec = MaterialOutputSpec(
+                entries=(OutputEntry(key=filename, relative_path=filename, required=True, file_format=fmt),),
+                product="designer",
+            )
+            artifact_set = prepare_artifact_set(
+                directory,
+                single_spec.entries,
+                overwrite=overwrite,
+                spec=single_spec,
+            )
+            return {
+                "directory": directory,
+                "stage": artifact_set.stage_dir,
+                "suffixes": tuple(suffixes),
+                "filename": filename,
+                "overwrite": bool(overwrite),
+                "artifact_set": artifact_set,
+                "spec": single_spec,
+                "ambiguous_selection": bool(ambiguous_selection),
+                "plan_temp_dir": plan_temp_dir,
+                "published": [],
+            }
+
         stage = Path(tempfile.mkdtemp(prefix=".designer-cli-", dir=str(directory))).resolve()
-        if stage.parent != directory.resolve():
+        if stage.parent != directory:
             raise HostError("staging_path", "CLI staging directory escaped its declared output directory.")
-        return {"directory": directory, "stage": stage, "suffixes": tuple(suffixes),
-                "filename": filename, "overwrite": overwrite, "published": []}
+        return {
+            "directory": directory,
+            "stage": stage,
+            "suffixes": tuple(suffixes),
+            "filename": None,
+            "overwrite": bool(overwrite),
+            "artifact_set": None,
+            "spec": None,
+            "ambiguous_selection": bool(ambiguous_selection),
+            "plan_temp_dir": plan_temp_dir,
+            "published": [],
+        }
 
     @staticmethod
     def staged_files(output):
         stage = output["stage"]
         result = []
         for path in stage.rglob("*"):
-            if path.is_file() and path.suffix.lower() in output["suffixes"] and ".previous" not in path.relative_to(stage).parts:
+            if path.is_file() and ".previous" not in path.relative_to(stage).parts and ".backups" not in path.relative_to(stage).parts:
                 if path.is_symlink() or not path.resolve().is_relative_to(stage):
                     raise HostError("cli_output_escape", "CLI output is a symlink or escapes its staging directory.")
                 result.append(path)
         return sorted(result)
 
+    def _cleanup_plan_temp_dir(self, output):
+        pt = output.get("plan_temp_dir")
+        if pt is not None and Path(pt).is_dir():
+            shutil.rmtree(pt, ignore_errors=True)
+
     def cli_publish(self, output):
+        """Verify complete staged outputs and publish atomically without clobbering (DS-03/DS-06)."""
+        if output.get("ambiguous_selection"):
+            raise HostError(
+                "ambiguous_output_selection",
+                "Requested output selection is ambiguous; staged files are retained and destination was not modified.",
+                {
+                    "staging_dir": str(output["stage"]),
+                    "destination_modified": False,
+                    "delivery_withheld": True,
+                },
+            )
+
+        artifact_set = output.get("artifact_set")
+        if artifact_set is not None:
+            comparison = verify_staged_set(artifact_set, spec=output.get("spec"), reader=sat_artifact_reader)
+            if not comparison.matched:
+                raise HostError(
+                    "cli_output_mismatch",
+                    "Staged CLI outputs did not match expected specification; destination untouched.",
+                    {
+                        "staging_dir": str(artifact_set.stage_dir),
+                        "destination_modified": False,
+                        "expected_count": comparison.expected_count,
+                        "observed_count": comparison.observed_count,
+                        "missing_required": list(comparison.missing_required),
+                        "missing_optional": list(comparison.missing_optional),
+                        "unexpected": list(comparison.unexpected),
+                        "collisions": list(comparison.collisions),
+                        "spec_mismatches": list(comparison.spec_mismatches),
+                        "warnings": list(comparison.warnings),
+                    },
+                )
+            receipt = publish_artifact_set(artifact_set, rollback_on_failure=True)
+            if receipt.status != "published":
+                raise HostError(
+                    "cli_publish_failed",
+                    "Atomic publication failed; inspect conflicts and retained stage.",
+                    {
+                        "status": receipt.status,
+                        "errors": receipt.errors,
+                        "retained": receipt.retained,
+                        "staged": receipt.staged,
+                        "backups": receipt.backups,
+                        "staging_dir": receipt.stage_dir,
+                        "changes_applied": "unknown" if receipt.retained else False,
+                    },
+                )
+            output["published"] = [
+                {
+                    "path": item["destination"],
+                    "relative_path": item["relative_path"],
+                    "bytes": item["bytes"],
+                    "sha256": item["sha256"],
+                    "method": item["method"],
+                }
+                for item in receipt.published
+            ]
+            output["publish_receipt"] = dataclasses.asdict(receipt)
+            output["comparison"] = dataclasses.asdict(comparison)
+            self._cleanup_plan_temp_dir(output)
+            return output["published"]
+
+        # Unspecified-set fallback: still validate all staged files, verify headers,
+        # and publish atomically with no-clobber hardlink / preflight-digest replace (DS-06).
         files = self.staged_files(output)
         stage, directory = output["stage"], output["directory"]
         if not files or any(not p.stat().st_size for p in files):
             raise HostError("cli_outputs_missing", "CLI returned without nonempty expected output files.")
-        if output["filename"] is not None and [p.relative_to(stage).as_posix() for p in files] != [output["filename"]]:
-            raise HostError("cli_output_names", "Native output names differ from the requested explicit filename.",
-                            {"expected": output["filename"], "actual": [str(p.relative_to(stage)) for p in files]})
-        targets = [(source, directory / source.relative_to(stage)) for source in files]
-        for source, target in targets:
-            if not target.resolve().is_relative_to(directory):
+        unexpected_ext = [str(p.relative_to(stage)) for p in files if p.suffix.lower() not in output["suffixes"]]
+        if unexpected_ext:
+            raise HostError(
+                "cli_output_mismatch",
+                "CLI produced unexpected output file extensions; destination untouched.",
+                {"unexpected": unexpected_ext, "staging_dir": str(stage), "destination_modified": False},
+            )
+        bad_headers = []
+        for p in files:
+            obs = observe_artifact(p, root=stage)
+            if not obs.header_verified or obs.errors:
+                bad_headers.append({"path": obs.relative_path, "reader": obs.reader, "errors": list(obs.errors)})
+        if bad_headers:
+            raise HostError(
+                "cli_output_mismatch",
+                "CLI produced corrupt or unverified output files; destination untouched.",
+                {"spec_mismatches": bad_headers, "staging_dir": str(stage), "destination_modified": False},
+            )
+
+        targets = []
+        for source in files:
+            rel = source.relative_to(stage)
+            target = (directory / rel).resolve()
+            if not target.is_relative_to(directory):
                 raise HostError("cli_output_escape", "CLI output target escapes the declared directory.")
-            if target.exists() and (not output["overwrite"] or not target.is_file() or target.is_symlink()):
-                raise HostError("overwrite_required", "An output exists; no staged files were published.", {"path": str(target)})
-        moved, backups = [], []
+            prior_exists = target.exists()
+            prior_sha = None
+            if prior_exists:
+                if not output["overwrite"] or not target.is_file() or target.is_symlink():
+                    raise HostError("overwrite_required", "An output exists; no staged files were published.", {"path": str(target)})
+                prior_sha = file_digest(target)
+            targets.append((source, target, rel, prior_exists, prior_sha))
+
+        backup_dir = stage / ".backups"
+        published_records = []
         try:
-            for source, target in targets:
-                relative = source.relative_to(stage)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if target.exists():
-                    backup = stage / ".previous" / relative
-                    backup.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(target, backup)
-                    backups.append((backup, target))
-                os.replace(source, target)
-                moved.append((source, target))
-            output["published"] = [{"path": str(target), "bytes": target.stat().st_size} for _, target in moved]
+            for source, target, rel, prior_exists, prior_sha in targets:
+                info = atomic_publish_file(
+                    source,
+                    target,
+                    overwrite=output["overwrite"],
+                    expected_existing_sha256=prior_sha if prior_exists else None,
+                    backup_dir=backup_dir,
+                )
+                published_records.append({
+                    "path": info["destination"],
+                    "relative_path": rel.as_posix(),
+                    "bytes": info["bytes"],
+                    "sha256": info["sha256"],
+                    "backup": info["backup"],
+                    "prior_exists": prior_exists,
+                    "method": info["method"],
+                })
+            output["published"] = [
+                {"path": r["path"], "relative_path": r["relative_path"], "bytes": r["bytes"], "sha256": r["sha256"], "method": r["method"]}
+                for r in published_records
+            ]
         except Exception as exc:
-            errors = []
-            for source, target in reversed(moved):
+            retained = []
+            errors = [str(exc)]
+            for rec in reversed(published_records):
+                dst = Path(rec["path"])
                 try:
-                    source.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(target, source)
-                except OSError as recovery:
-                    errors.append(str(recovery))
-            for backup, target in reversed(backups):
-                try:
-                    os.replace(backup, target)
-                except OSError as recovery:
-                    errors.append(str(recovery))
-            raise HostError("cli_publish_failed", str(exc), {"changes_applied": "unknown" if errors else False,
-                            "recovery_errors": errors, "staging_dir": str(stage)}) from exc
-        # Only the exact task-created staging directory can be removed.
-        if stage.parent != directory or not stage.name.startswith(".designer-cli-"):
+                    if dst.is_file() and file_digest(dst) == rec["sha256"]:
+                        if rec["backup"] and Path(rec["backup"]).is_file():
+                            os.replace(rec["backup"], dst)
+                        elif not rec["prior_exists"]:
+                            dst.unlink(missing_ok=True)
+                        else:
+                            retained.append(rec)
+                    else:
+                        retained.append({**rec, "rollback_skipped": "modified_externally_or_missing"})
+                except OSError as rb_exc:
+                    retained.append({**rec, "rollback_error": str(rb_exc)})
+            raise HostError(
+                getattr(exc, "code", "cli_publish_failed"),
+                str(exc),
+                {
+                    "changes_applied": "unknown" if retained else False,
+                    "retained": retained,
+                    "recovery_errors": errors,
+                    "staging_dir": str(stage),
+                },
+            ) from exc
+
+        if stage.parent != directory or not (stage.name.startswith(".designer-cli-") or stage.name.startswith(".substance-stage-")):
             raise HostError("staging_cleanup_path", "Refusing to remove an unexpected staging directory.")
         try:
             shutil.rmtree(stage)
         except OSError as exc:
             output["cleanup_warning"] = {"staging_dir": str(stage), "message": str(exc)}
+        self._cleanup_plan_temp_dir(output)
         return output["published"]
 
-    def queue_cli(self, binary, arguments, args, output=None, *, completed=None, cwd=None, details=None):
+    def queue_cli(self, binary, arguments, args, output=None, *, completed=None, cwd=None, details=None, info_source=None):
         from PySide6.QtCore import QProcess, QTimer
         program = self.cli_binary(binary)
         timeout = args.get("timeout_seconds", 1800)
         if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 1 <= timeout <= 86400:
             raise PreconditionError("cli_timeout", "timeout_seconds must be between 1 and 86400.")
+        max_log_bytes = int(args.get("max_log_bytes", getattr(self, "_max_cli_log_bytes", MAX_CLI_LOG_BYTES)))
+
         job = self.ctx.jobs.create("designer_cli_" + binary)
-        process, timer, launch = QProcess(self.qt_window()), QTimer(), QTimer()
-        launch.setSingleShot(True)
-        timer.setSingleShot(True)
-        self._timers.extend((timer, launch))
+        process = QProcess(self.qt_window())
+        deadline_timer = QTimer()
+        cancel_grace_timer = QTimer()
+        launch = QTimer()
+        for t in (deadline_timer, cancel_grace_timer, launch):
+            t.setSingleShot(True)
+        self._timers.extend((deadline_timer, cancel_grace_timer, launch))
         self._processes.append(process)
-        state = {"stdout": bytearray(), "stderr": bytearray(), "stdout_truncated": False,
-                 "stderr_truncated": False, "cancelled": False, "timeout": False, "started": False}
+
+        # DS-04: Collect full stdout/stderr into dedicated temp files outside staging dir.
+        log_dir = Path(tempfile.mkdtemp(prefix=".designer-cli-log-"))
+        stdout_path = log_dir / "stdout.bin"
+        stderr_path = log_dir / "stderr.bin"
+        stdout_file = stdout_path.open("wb")
+        stderr_file = stderr_path.open("wb")
+
+        state = {
+            "stdout_bytes": 0,
+            "stderr_bytes": 0,
+            "stdout_truncated": False,
+            "stderr_truncated": False,
+            "cancelled": False,
+            "timeout": False,
+            "started": False,
+            "terminal_recorded": False,
+            "logs_closed": False,
+        }
         argv = [program] + list(arguments)
+
+        def close_logs():
+            if not state["logs_closed"]:
+                state["logs_closed"] = True
+                for fh in (stdout_file, stderr_file):
+                    try:
+                        fh.flush()
+                        fh.close()
+                    except OSError:
+                        pass
+
+        def write_stream(fh, key, data):
+            if not data:
+                return
+            state[key + "_bytes"] += len(data)
+            if state["logs_closed"]:
+                return
+            current_written = fh.tell()
+            remaining = max_log_bytes - current_written
+            if remaining <= 0:
+                state[key + "_truncated"] = True
+                return
+            if len(data) > remaining:
+                fh.write(data[:remaining])
+                state[key + "_truncated"] = True
+            else:
+                fh.write(data)
+
         def drain():
-            for key, data in (("stdout", bytes(process.readAllStandardOutput())), ("stderr", bytes(process.readAllStandardError()))):
-                state[key].extend(data)
-                if len(state[key]) > 1024 * 1024:
-                    del state[key][:-1024 * 1024]
-                    state[key + "_truncated"] = True
+            if process.state() != QProcess.ProcessState.NotRunning or not state["logs_closed"]:
+                write_stream(stdout_file, "stdout", bytes(process.readAllStandardOutput()))
+                write_stream(stderr_file, "stderr", bytes(process.readAllStandardError()))
+
+        def read_log_bytes(path: Path) -> bytes:
+            close_logs()
+            return path.read_bytes() if path.is_file() else b""
+
         def result_data(code=None):
             drain()
-            result = {"binary": binary, "argv": argv, "exit_code": code,
-                      "stdout": state["stdout"].decode("utf-8", errors="replace"),
-                      "stderr": state["stderr"].decode("utf-8", errors="replace"),
-                      "stdout_truncated": state["stdout_truncated"], "stderr_truncated": state["stderr_truncated"],
-                      "files": output["published"] if output else [], "cancel_requested": state["cancelled"],
-                      "timeout": state["timeout"], "material_content_verified": False}
+            raw_out = read_log_bytes(stdout_path)
+            raw_err = read_log_bytes(stderr_path)
+            full_stdout = raw_out.decode("utf-8", errors="replace")
+            full_stderr = raw_err.decode("utf-8", errors="replace")
+            result = {
+                "binary": binary,
+                "argv": argv,
+                "exit_code": code,
+                "stdout": full_stdout[:INLINE_LOG_PREVIEW_CHARS],
+                "stderr": full_stderr[:INLINE_LOG_PREVIEW_CHARS],
+                "stdout_bytes": state["stdout_bytes"],
+                "stderr_bytes": state["stderr_bytes"],
+                "stdout_truncated": state["stdout_truncated"],
+                "stderr_truncated": state["stderr_truncated"],
+                "files": output["published"] if output else [],
+                "cancel_requested": state["cancelled"],
+                "timeout": state["timeout"],
+                "material_content_verified": False,
+            }
             if details is not None:
                 result["execution_plan"] = details
             if output and output["stage"].is_dir():
                 result["recovery"] = {"staging_dir": str(output["stage"]), "partial_outputs_retained": True}
             if output and output.get("cleanup_warning"):
                 result["cleanup_warning"] = output["cleanup_warning"]
-            report = native_report(result["stdout"])
+            report = native_report(full_stdout, truncated=state["stdout_truncated"])
             if report is not None:
                 result["native_report"] = report
             if binary == "sbsrender" and arguments[:1] == ["info"]:
-                result["archive_inventory"] = archive_info(result["stdout"])
+                inventory = parse_archive_inventory(raw_out, truncated=state["stdout_truncated"])
+                result["archive_inventory"] = inventory
+                # DS-04: Only update verified inventory cache when complete; never overwrite with incomplete!
+                if info_source is not None:
+                    inv_store = getattr(self, "_verified_inventories", None)
+                    if inv_store is None:
+                        inv_store = {}
+                        self._verified_inventories = inv_store
+                    if inventory["inventory_complete"]:
+                        inv_store[info_source] = inventory
+                    elif info_source in inv_store:
+                        result["prior_verified_inventory_preserved"] = True
             return result
+
         def release_process():
             if process in self._processes:
                 self._processes.remove(process)
             process.deleteLater()
+
         def cleanup():
-            timer.stop()
+            deadline_timer.stop()
+            cancel_grace_timer.stop()
             launch.stop()
-            # On document invalidation/reload, terminate the owned subprocess.
+            close_logs()
+            # DS-09: Only kill/clean up THIS job's owned subprocess & timers; never stop Designer host.
             if process.state() != QProcess.ProcessState.NotRunning:
                 process.kill()
             else:
                 release_process()
-            for item in (timer, launch):
+            for item in (deadline_timer, cancel_grace_timer, launch):
                 if item in self._timers:
                     self._timers.remove(item)
                 item.deleteLater()
+            shutil.rmtree(log_dir, ignore_errors=True)
+
         job.add_cleanup(cleanup)
+
+        def record_terminal_once(kind, *args_t):
+            # DS-09: Guarantee terminal state is recorded at most once across all signals/timers.
+            if state["terminal_recorded"] or job.state in ("succeeded", "failed", "cancelled", "outcome_unknown"):
+                return False
+            state["terminal_recorded"] = True
+            deadline_timer.stop()
+            cancel_grace_timer.stop()
+            launch.stop()
+            if kind == "succeed":
+                job.succeed(*args_t)
+            elif kind == "fail":
+                job.fail(*args_t)
+            else:
+                job.finish(kind, *args_t)
+            return True
+
+        def cancel_grace_expired():
+            if process.state() != QProcess.ProcessState.NotRunning:
+                process.kill()
+            record_terminal_once("cancelled", result_data())
+            release_process()
+
+        cancel_grace_timer.timeout.connect(cancel_grace_expired)
+
         def cancel():
             state["cancelled"] = True
             if not state["started"]:
-                job.finish("cancelled", result_data())
+                if process.state() != QProcess.ProcessState.NotRunning:
+                    process.kill()
+                record_terminal_once("cancelled", result_data())
+                release_process()
             else:
                 process.terminate()
-                # Keep event loop responsive while allowing orderly native exit.
-                timer.start(1500)
+                cancel_grace_timer.start(1500)
             return True
+
         job.set_cancel(cancel)
+
         def timed_out():
+            if state["terminal_recorded"]:
+                return
             if not state["cancelled"]:
                 state["timeout"] = True
-            process.kill()
-        timer.timeout.connect(timed_out)
+            if process.state() != QProcess.ProcessState.NotRunning:
+                process.kill()
+            # DS-09: Handle missing started/finished signal deterministically from a single deadline.
+            if state["cancelled"]:
+                record_terminal_once("cancelled", result_data())
+            else:
+                record_terminal_once("fail", "cli_timeout", "Native CLI exceeded its overall request deadline.", result_data())
+            release_process()
+
+        deadline_timer.timeout.connect(timed_out)
+
         def started():
             self.ctx.sync_document(fingerprint=False)
-            if job.state != "queued":
+            if state["terminal_recorded"] or job.state != "queued":
+                if process.state() != QProcess.ProcessState.NotRunning:
+                    process.kill()
                 return
             state["started"] = True
             job.start()
             process.closeWriteChannel()
-            timer.start(int(timeout * 1000))
             job.update(data={"binary": binary, "pid": int(process.processId()), "argv": argv})
+
         def finished(code, exit_status):
-            timer.stop()
+            deadline_timer.stop()
+            cancel_grace_timer.stop()
             self.ctx.sync_document(fingerprint=False)
-            if job.state in ("succeeded", "failed", "cancelled", "outcome_unknown"):
+            if state["terminal_recorded"] or job.state in ("succeeded", "failed", "cancelled", "outcome_unknown"):
                 release_process()
                 return
             data = result_data(code)
             if state["cancelled"]:
-                job.finish("cancelled", data)
+                record_terminal_once("cancelled", data)
             elif state["timeout"]:
-                job.fail("cli_timeout", "Native CLI exceeded its requested timeout.", data)
+                record_terminal_once("fail", "cli_timeout", "Native CLI exceeded its requested timeout.", data)
             elif code != 0 or exit_status != QProcess.ExitStatus.NormalExit:
-                job.fail("cli_process_failed", "Native CLI did not exit successfully; inspect exit code and stderr.", data)
+                record_terminal_once("fail", "cli_process_failed", "Native CLI did not exit successfully; inspect exit code and stderr.", data)
             else:
                 try:
                     if output:
@@ -314,19 +602,32 @@ class CLIJobs:
                         data.pop("recovery", None)
                         if output.get("cleanup_warning"):
                             data["cleanup_warning"] = output["cleanup_warning"]
+                        if output.get("comparison"):
+                            data["output_comparison"] = output["comparison"]
+                        if output.get("publish_receipt"):
+                            data["publish_receipt"] = output["publish_receipt"]
                     if completed is not None:
-                        data.update(completed())
+                        sig = inspect.signature(completed)
+                        if len(sig.parameters) >= 3:
+                            extra = completed(data["stdout"], data["stderr"], code)
+                        else:
+                            extra = completed()
+                        if isinstance(extra, dict):
+                            data.update(extra)
                     elif "native_report" not in data:
                         data["native_report_format"] = "text"
-                    job.succeed(data)
+                    record_terminal_once("succeed", data)
                 except Exception as exc:
-                    failed = result_data(code)
-                    failed["publish_error"] = getattr(exc, "data", None)
-                    job.fail(getattr(exc, "code", "cli_publish_failed"), str(exc), failed)
+                    failed_data = result_data(code)
+                    failed_data["publish_error"] = getattr(exc, "data", None)
+                    record_terminal_once("fail", getattr(exc, "code", "cli_publish_failed"), str(exc), failed_data)
             release_process()
+
         def failed(error):
-            if error == QProcess.ProcessError.FailedToStart and job.state not in ("failed", "cancelled", "outcome_unknown"):
-                job.fail("cli_start_failed", process.errorString(), result_data())
+            if error == QProcess.ProcessError.FailedToStart and not state["terminal_recorded"]:
+                record_terminal_once("fail", "cli_start_failed", process.errorString(), result_data())
+                release_process()
+
         def guarded(callback):
             def invoke(*values):
                 try:
@@ -335,29 +636,42 @@ class CLIJobs:
                     code = getattr(exc, "mErrorCode", None)
                     data = result_data()
                     data["diagnostic"] = {"native_code": code.name if code else None, "trace": own_trace(exc)}
-                    job.fail(getattr(exc, "code", "cli_callback_failed"), str(exc), data)
+                    record_terminal_once("fail", getattr(exc, "code", "cli_callback_failed"), str(exc), data)
+                    release_process()
             return invoke
+
         process.readyReadStandardOutput.connect(drain)
         process.readyReadStandardError.connect(drain)
         process.started.connect(guarded(started))
         process.finished.connect(guarded(finished))
         process.errorOccurred.connect(guarded(failed))
+
         def begin():
             try:
                 self.ctx.sync_document(fingerprint=False)
-                if job.state != "queued" or job.document != self.ctx.document_id:
+                if state["terminal_recorded"] or job.state != "queued" or job.document != self.ctx.document_id:
                     return
                 process.setProgram(program)
                 process.setArguments(list(arguments))
                 process.setWorkingDirectory(str(cwd if cwd is not None else output["stage"] if output else Path(program).parent))
                 process.start()
             except NATIVE_ERRORS as exc:
-                job.fail(getattr(exc, "code", "cli_start_failed"), str(exc), result_data())
+                record_terminal_once("fail", getattr(exc, "code", "cli_start_failed"), str(exc), result_data())
+                release_process()
+
+        # DS-09: Start the SINGLE overall deadline timer immediately upon request acceptance!
+        deadline_timer.start(int(timeout * 1000))
         launch.timeout.connect(begin)
         launch.start(0)
-        return job.accepted({"binary": binary, "argv": argv, "cancellable": True,
-                             "cancellation_scope": "owned CLI subprocess; no host compute cancellation",
-                             "staging_dir": str(output["stage"]) if output else None})
+        return job.accepted({
+            "binary": binary,
+            "argv": argv,
+            "cancellable": True,
+            "deadline_seconds": timeout,
+            "deadline_started_at_acceptance": True,
+            "cancellation_scope": "owned CLI subprocess; no host compute cancellation",
+            "staging_dir": str(output["stage"]) if output else None,
+        })
 
     def op_cli_cook(self, args):
         self.cli_binary("sbscooker")
@@ -372,55 +686,165 @@ class CLIJobs:
             argv.append("--enable-icons")
         return self.queue_cli("sbscooker", argv, args, output)
 
+    def _resolve_render_spec(self, source: str, args: dict):
+        """Pre-compute deterministic MaterialOutputSpec for `cli_render` (DS-03/D04)."""
+        image_format = args.get("format", "png")
+        output_name = basename(args.get("output_name", "{inputName}_{inputGraphUrl}_{outputNodeName}"))
+        graph_url = args.get("graph") or ""
+        per_formats = args.get("set_output_formats")
+        per_bit_depths = args.get("set_output_bit_depths")
+        per_colorspaces = args.get("set_output_colorspaces")
+
+        # Explicit caller-declared expected_outputs spec entries take precedence.
+        if args.get("expected_outputs"):
+            entries = []
+            seen = set()
+            for idx, raw in enumerate(args["expected_outputs"]):
+                if not isinstance(raw, dict) or not raw.get("relative_path"):
+                    raise PreconditionError("invalid_expected_outputs", "Each expected_outputs entry requires relative_path.")
+                rel = str(raw["relative_path"]).replace("\\", "/").lstrip("/")
+                fold = rel.casefold()
+                if fold in seen:
+                    raise PreconditionError("render_output_name_collision", "Duplicate expected output filename: " + rel)
+                seen.add(fold)
+                entries.append(OutputEntry(
+                    key=str(raw.get("key") or f"out_{idx}"),
+                    relative_path=rel,
+                    required=bool(raw.get("required", True)),
+                    width=raw.get("width"),
+                    height=raw.get("height"),
+                    bit_depth=raw.get("bit_depth"),
+                    channels=raw.get("channels"),
+                    usage=raw.get("usage"),
+                    color_space=raw.get("color_space"),
+                    file_format=raw.get("file_format") or Path(rel).suffix.lstrip(".").lower() or image_format,
+                ))
+            return MaterialOutputSpec(entries=tuple(entries), product="designer"), False
+
+        # Explicit output IDs -> deterministic expansion via common sat.resolve_render_expected_outputs.
+        if args.get("outputs"):
+            spec = resolve_render_expected_outputs(
+                input_sbsar=source,
+                graph_url=graph_url,
+                outputs=args["outputs"],
+                output_name=output_name,
+                default_format=image_format,
+                per_output_formats=per_formats,
+                per_output_bit_depths=per_bit_depths,
+                per_output_colorspaces=per_colorspaces,
+                default_colorspace=args.get("color_space"),
+            )
+            return spec, False
+
+        # Usage-only selection: try resolving against verified cli_info inventory for this archive.
+        if args.get("usages"):
+            inv_store = getattr(self, "_verified_inventories", {})
+            source_key = (str(Path(source).resolve()), file_digest(source))
+            inv = inv_store.get(source_key)
+            if not inv or not inv.get("inventory_complete"):
+                # Selection cannot be resolved unambiguously without verified archive inventory -> withhold delivery.
+                return None, True
+            graphs = inv.get("graphs", [])
+            if graph_url:
+                graphs = [g for g in graphs if g.get("url") == graph_url or g.get("graph_url") == graph_url]
+            if len(graphs) != 1:
+                return None, True
+            g = graphs[0]
+            resolved_outs = []
+            for usage in args["usages"]:
+                matches = [
+                    o for o in g.get("outputs", [])
+                    if o.get("usage_text") and usage.casefold() in o["usage_text"].casefold()
+                ]
+                if len(matches) != 1:
+                    return None, True
+                resolved_outs.append({"id": matches[0]["identifier"], "usage": usage})
+            spec = resolve_render_expected_outputs(
+                input_sbsar=source,
+                graph_url=g.get("url") or graph_url,
+                outputs=resolved_outs,
+                output_name=output_name,
+                default_format=image_format,
+                per_output_formats=per_formats,
+                per_output_bit_depths=per_bit_depths,
+                per_output_colorspaces=per_colorspaces,
+                default_colorspace=args.get("color_space"),
+            )
+            return spec, False
+
+        # Fallback: if verified inventory exists for a single graph, use all its outputs.
+        inv_store = getattr(self, "_verified_inventories", {})
+        source_key = (str(Path(source).resolve()), file_digest(source))
+        inv = inv_store.get(source_key)
+        if inv and inv.get("inventory_complete"):
+            graphs = inv.get("graphs", [])
+            if graph_url:
+                graphs = [g for g in graphs if g.get("url") == graph_url or g.get("graph_url") == graph_url]
+            if len(graphs) == 1 and graphs[0].get("outputs"):
+                outs = [{"id": o["identifier"], "usage": o.get("usage_text")} for o in graphs[0]["outputs"]]
+                spec = resolve_render_expected_outputs(
+                    input_sbsar=source,
+                    graph_url=graphs[0].get("url") or graph_url,
+                    outputs=outs,
+                    output_name=output_name,
+                    default_format=image_format,
+                    per_output_formats=per_formats,
+                    per_output_bit_depths=per_bit_depths,
+                    per_output_colorspaces=per_colorspaces,
+                    default_colorspace=args.get("color_space"),
+                )
+                return spec, False
+        return None, False
+
     def op_cli_render(self, args):
-        self.cli_binary("sbsrender")
+        program = self.cli_binary("sbsrender")
         source = self.file_path(args["input"], exists=True, suffix=".sbsar")
         directory = self.cli_directory(args["output_dir"])
         image_format = args.get("format", "png")
         if image_format not in FORMATS:
             raise PreconditionError("cli_format", "Image format is not in the documented adapter profile.")
-        output_name = basename(args.get("output_name", "{inputName}_{inputGraphUrl}_{outputNodeName}"))
-        argv = ["render", "--input", source, "--output-format", image_format, "--output-name", output_name]
-        for key, option in (("graph", "--input-graph"), ("preset", "--use-preset"), ("bit_depth", "--output-bit-depth"),
-                            ("color_space", "--output-colorspace"), ("engine", "--engine")):
-            if key in args:
-                value = text(args[key], key)
-                if key == "engine" and value not in ("sse2", "vk", "d3d11", "ogl3", "mtl", "neon"):
-                    raise PreconditionError("cli_engine", "Choose a known engine name; dynamic library paths are not accepted.")
-                argv += [option, value]
-        for key, option in (("outputs", "--input-graph-output"), ("usages", "--input-graph-output-usage")):
-            for value in args.get(key, []):
-                argv += [option, text(value, key)]
-        for identifier, value in args.get("values", {}).items():
-            identifier = text(identifier, "parameter identifier")
-            if "@" in identifier:
-                raise PreconditionError("cli_parameter", "Parameter identifier cannot contain @.")
-            if isinstance(value, dict):
-                if set(value) != {"type", "value"}:
-                    raise PreconditionError("cli_parameter_schema", "Typed numeric input requires exactly type and value.")
-                native_kind = value.get("type")
-                if native_kind not in ("bool", "int", "float", "double", "int2", "int3", "int4", "float2", "float3", "float4", "double2", "double3", "double4"):
-                    raise PreconditionError("cli_parameter_type", "CLI set-value accepts numeric scalar/vector typed values.")
-                value = value["value"]
-                count = int(native_kind[-1]) if native_kind[-1:].isdigit() else 1
-                components = value if isinstance(value, list) else [value]
-                if (len(components) != count or (count > 1 and not isinstance(value, list))
-                        or (count == 1 and isinstance(value, list))):
-                    raise PreconditionError("cli_parameter_size", "Typed numeric scalar/vector shape does not match its declared type.")
-                expected = bool if native_kind == "bool" else int if native_kind.startswith("int") else None
-                if any(type(v) is not expected if expected else type(v) not in (int, float) for v in components):
-                    raise PreconditionError("cli_parameter_type", "Numeric input components do not match the declared bool/int/float/double type.")
-            items = value if isinstance(value, list) else [value]
-            if not 1 <= len(items) <= 4:
-                raise PreconditionError("cli_parameter_size", "Numerical inputs require 1 to 4 components.")
-            argv += ["--set-value", identifier + "@" + ",".join(numeric(v) for v in items)]
-        for identifier, path in args.get("textures", {}).items():
-            if not isinstance(identifier, str) or not identifier or "@" in identifier:
-                raise PreconditionError("cli_parameter", "Image input requires an exact identifier without @.")
-            argv += ["--set-entry", identifier + "@" + self.file_path(path, exists=True)]
-        output = self.cli_stage(directory, ("." + image_format,), overwrite=args.get("overwrite", False))
-        argv += ["--output-path", str(output["stage"])]
-        return self.queue_cli("sbsrender", argv, args, output)
+
+        # Pre-compute expected outputs & reject template collisions before staging/execution (DS-03).
+        expected_spec, ambiguous_selection = self._resolve_render_spec(source, args)
+
+        allowed_suffixes = {"." + image_format}
+        for fmt in (args.get("set_output_formats") or {}).values():
+            allowed_suffixes.add("." + str(fmt).lower())
+
+        probe = self._cached_cli_probe("sbsrender") if hasattr(self, "_cached_cli_probe") else None
+        supported_flags = probe.get("supported_flags") if isinstance(probe, dict) else None
+
+        output = self.cli_stage(
+            directory,
+            tuple(sorted(allowed_suffixes)),
+            overwrite=args.get("overwrite", False),
+            expected_spec=expected_spec,
+            ambiguous_selection=ambiguous_selection,
+        )
+        full_argv = build_designer_render_argv(
+            program,
+            input_sbsar=source,
+            output_path=str(output["stage"]),
+            output_name=args.get("output_name"),
+            graph=args.get("graph"),
+            outputs=args.get("outputs"),
+            usages=args.get("usages"),
+            preset=args.get("preset"),
+            image_format=image_format,
+            bit_depth=args.get("bit_depth"),
+            color_space=args.get("color_space"),
+            engine=args.get("engine"),
+            values=args.get("values"),
+            textures=args.get("textures"),
+            set_entry_colorspaces=args.get("set_entry_colorspaces"),
+            set_output_bit_depths=args.get("set_output_bit_depths"),
+            set_output_colorspaces=args.get("set_output_colorspaces"),
+            set_output_formats=args.get("set_output_formats"),
+            supported_flags=supported_flags,
+            path_validator=lambda p: self.file_path(p, exists=True),
+        )
+        # queue_cli prepends program, so pass arguments after program.
+        return self.queue_cli("sbsrender", full_argv[1:], args, output)
 
     def op_cli_update(self, args):
         self.cli_binary("sbsupdater")
@@ -440,7 +864,8 @@ class CLIJobs:
         self.cli_binary(binary)
         source = self.file_path(args["input"], exists=True)
         option = "--input" if binary == "sbsrender" else "--inputs"
-        return self.queue_cli(binary, ["info", option, source], args)
+        info_source = (str(Path(source).resolve()), file_digest(source)) if binary == "sbsrender" else None
+        return self.queue_cli(binary, ["info", option, source], args, info_source=info_source)
 
     def op_cli_bake(self, args):
         self.cli_binary("substance3d_baker")
@@ -460,30 +885,56 @@ class CLIJobs:
         image_format = args.get("format", "png")
         if image_format not in FORMATS:
             raise PreconditionError("cli_format", "Unsupported image format.")
-        argv = [baker, "--inputs", ";".join(meshes), "--output_format", image_format,
-                "--output_size", ",".join(str(v) for v in size), "--output_name", basename(args.get("output_name", "{scenename}_{bakername}_{udim}"))]
+        out_name = basename(args.get("output_name", "{scenename}_{bakername}_{udim}"))
+        argv = [
+            baker, "--inputs", ";".join(meshes), "--output_format", image_format,
+            "--output_size", ",".join(str(v) for v in size), "--output_name", out_name,
+        ]
         if high:
             argv += ["--high_scene_paths", ";".join(high)]
         if args.get("cpu"):
             argv.append("--cpu")
-        for key, value in args.get("options", {}).items():
-            kind = BAKER_OPTIONS.get(key)
-            if kind is None:
-                raise PreconditionError("unknown_baker_option", "Option is outside the documented typed profile.", {"option": key, "available": list(BAKER_OPTIONS)})
-            if kind == "path":
-                encoded = self.file_path(value, exists=True)
-            elif kind == "string":
-                encoded = text(value, key)
-            elif kind == "bool":
-                if type(value) is not bool:
-                    raise PreconditionError("baker_option_type", key + " requires a boolean.")
-                encoded = "true" if value else "false"
-            else:
-                if kind == "uint" and (type(value) is not int or value < 0):
-                    raise PreconditionError("baker_option_type", key + " requires a nonnegative integer.")
-                encoded = numeric(value)
+        options = args.get("options", {})
+        for key, value in options.items():
+            # DS-05: Strict typed option validation rejecting bool-as-numeric and non-finite numbers.
+            encoded = validate_baker_option(key, value, path_validator=lambda p: self.file_path(p, exists=True))
             argv += ["--" + key, encoded]
-        output = self.cli_stage(directory, ("." + image_format,), overwrite=args.get("overwrite", False))
+
+        # Pre-compute deterministic MaterialOutputSpec when single-mesh + concrete udim/template.
+        expected_spec = None
+        if len(meshes) == 1:
+            udim_opt = options.get("udim")
+            has_udim_token = "{udim}" in out_name.lower()
+            if (not has_udim_token) or (udim_opt is not None):
+                scene_name = Path(meshes[0]).stem
+                expanded = (
+                    out_name
+                    .replace("{scenename}", scene_name)
+                    .replace("{bakername}", baker)
+                    .replace("{udim}", str(udim_opt) if udim_opt is not None else "")
+                )
+                if not re.search(r"\{[^}]+\}", expanded):
+                    if not expanded.lower().endswith("." + image_format):
+                        expanded = f"{expanded}.{image_format}"
+                    expected_spec = MaterialOutputSpec(
+                        entries=(OutputEntry(
+                            key=f"{baker}:{expanded}",
+                            relative_path=expanded,
+                            required=True,
+                            width=size[0],
+                            height=size[1],
+                            file_format=image_format,
+                            udim=udim_opt,
+                        ),),
+                        product="designer",
+                    )
+
+        output = self.cli_stage(
+            directory,
+            ("." + image_format,),
+            overwrite=args.get("overwrite", False),
+            expected_spec=expected_spec,
+        )
         argv += ["--output_path", str(output["stage"])]
         return self.queue_cli("substance3d_baker", argv, args, output)
 
@@ -497,67 +948,113 @@ class CLIJobs:
         return self.queue_cli("substance3d_baker", ["update", "--input", source, "--output", str(output["stage"] / destination.name)], args, output)
 
     def op_cli_baker_run(self, args):
-        """Run the vendor's native JSON format, preserving its path semantics."""
+        """Execute a native baker plan on an isolated staged copy, verifying full write set (D03/DS-05/DS-06)."""
         self.cli_binary("substance3d_baker")
         source = self.file_path(args["input"], exists=True, suffix=".json")
-        if Path(source).stat().st_size > 8 * 1024 * 1024:
-            raise PreconditionError("baker_plan_size", "Native execution plan exceeds 8 MiB.")
-        try:
-            with Path(source).open(encoding="utf-8-sig") as stream:
-                plan = json.load(stream, parse_constant=finite_json_number)
-        except (ValueError, UnicodeError) as exc:
-            raise PreconditionError("baker_plan_json", "Native execution plan is not valid finite UTF-8 JSON.") from exc
-        if (not isinstance(plan, dict) or not isinstance(plan.get("Common"), dict)
-                or not isinstance(plan.get("CommonProjection"), dict) or not isinstance(plan.get("bakers"), list) or not plan["bakers"]):
-            raise PreconditionError("baker_plan_schema", "Native execution plans require Common, CommonProjection and a nonempty bakers list; use cli_baker_plan_update for older plans.")
+
+        # 1. Pre-execution write-set resolution & strict finite JSON validation (NEVER mutates caller's plan).
+        preflight_plan = resolve_designer_baker_plan(source, stage_dir=None)
+        output_root = Path(preflight_plan["output_root"]).resolve()
+        if not output_root.is_dir():
+            raise PreconditionError("output_directory", "Resolved baker output directory does not exist.", {"output_root": str(output_root)})
+
+        # 2. Validate caller's expected_outputs against the FULL resolved write set before execution.
         expected = args["expected_outputs"]
         if not isinstance(expected, list) or not 1 <= len(expected) <= 2048:
             raise PreconditionError("baker_expected_outputs", "Declare 1 to 2048 exact absolute output images from the native plan.")
-        paths, before = [], {}
+        caller_paths = []
+        seen_caller = set()
         for value in expected:
             path = Path(self.file_path(value, overwrite=args.get("overwrite", False))).resolve()
             if path.suffix.lower().lstrip(".") not in FORMATS or path.is_symlink():
                 raise PreconditionError("baker_expected_output", "Expected outputs must be regular image paths in the adapter's supported formats.")
-            if path in paths:
+            fold = os.path.normcase(str(path))
+            if fold in seen_caller:
                 raise PreconditionError("duplicate_output_path", "An expected output appears more than once.")
-            paths.append(path)
-            if path.exists():
-                stat = path.stat()
-                before[path] = (stat.st_size, stat.st_mtime_ns, file_digest(path))
-        argv = ["run", "--json", source]
+            seen_caller.add(fold)
+            caller_paths.append(path)
+
+        plan_dest_by_fold = {
+            os.path.normcase(str(Path(item["destination"]).resolve())): str(Path(item["destination"]).resolve())
+            for item in preflight_plan["expected_outputs"]
+        }
+        caller_by_fold = {os.path.normcase(str(p)): str(p) for p in caller_paths}
+        missing_from_caller = [plan_dest_by_fold[k] for k in sorted(set(plan_dest_by_fold) - set(caller_by_fold))]
+        extra_in_caller = [caller_by_fold[k] for k in sorted(set(caller_by_fold) - set(plan_dest_by_fold))]
+        if missing_from_caller or extra_in_caller:
+            raise PreconditionError(
+                "baker_expected_outputs_mismatch",
+                "Caller expected_outputs does not match the plan's complete resolved write set; refusing execution with 0 destination changes.",
+                {
+                    "missing_from_caller": missing_from_caller,
+                    "extra_in_caller": extra_in_caller,
+                    "plan_write_set": [item["destination"] for item in preflight_plan["expected_outputs"]],
+                    "destination_modified": False,
+                },
+            )
+
+        # 3. Validate CLI execution flags before creating any staging files.
+        extra_flags = []
         if args.get("cpu"):
-            argv.append("--cpu")
+            extra_flags.append("--cpu")
         if "backends" in args:
             backends = args["backends"]
             if not isinstance(backends, list) or not backends or len(set(backends)) != len(backends) or any(b not in ("SAL", "Embree", "SoRa") for b in backends):
                 raise PreconditionError("baker_backends", "Choose a distinct ordered list from SAL, Embree and SoRa.")
             if args.get("cpu") and "SAL" in backends:
                 raise PreconditionError("baker_backends", "The GPU SAL backend conflicts with cpu=true.")
-            argv += ["--backends", ",".join(backends)]
+            extra_flags += ["--backends", ",".join(backends)]
         if "keep_meshes_in_cache" in args:
             if type(args["keep_meshes_in_cache"]) is not bool:
                 raise PreconditionError("baker_cache", "keep_meshes_in_cache requires a boolean.")
-            argv += ["--keep_meshes_in_cache", "true" if args["keep_meshes_in_cache"] else "false"]
+            extra_flags += ["--keep_meshes_in_cache", "true" if args["keep_meshes_in_cache"] else "false"]
         if "texture_cache_size" in args:
-            size = args["texture_cache_size"]
-            if type(size) is not int or not 1 <= size <= 1048576:
+            cache_size = args["texture_cache_size"]
+            if type(cache_size) is not int or not 1 <= cache_size <= 1048576:
                 raise PreconditionError("baker_cache", "texture_cache_size must be 1 to 1048576 MiB.")
-            argv += ["--texture_cache_size", str(size)]
-        def completed():
-            files, missing, unchanged = [], [], []
-            for path in paths:
-                if not path.is_file() or path.is_symlink() or not path.stat().st_size:
-                    missing.append(str(path))
-                    continue
-                stat, digest = path.stat(), file_digest(path)
-                if before.get(path) == (stat.st_size, stat.st_mtime_ns, digest):
-                    unchanged.append(str(path))
-                files.append({"path": str(path), "bytes": stat.st_size, "sha256": digest})
-            if missing or unchanged:
-                raise HostError("baker_plan_outputs_unverified", "Native exit 0 did not establish every declared output as newly written.",
-                                {"files_retained": files, "missing": missing, "unchanged": unchanged})
-            return {"files": files, "declared_outputs_verified": True, "output_scope": "explicit_expected_outputs; native_plan_may_declare_additional_outputs"}
-        details = {"path": source, "sha256": file_digest(source), "working_directory": str(Path(source).parent),
-                   "output_policy": "native_plan_paths; no_rewriting_or_staging; partial_files_retained_on_failure",
-                   "expected_outputs": [str(p) for p in paths]}
-        return self.queue_cli("substance3d_baker", argv, args, completed=completed, cwd=Path(source).parent, details=details)
+            extra_flags += ["--texture_cache_size", str(cache_size)]
+
+        # 4. Stage outputs and write the isolated rewritten plan copy outside stage_dir.
+        spec = build_baker_output_spec(preflight_plan)
+        plan_temp_dir = Path(tempfile.mkdtemp(prefix=".designer-baker-plan-"))
+        try:
+            suffixes = tuple(sorted({"." + item["file_format"] for item in preflight_plan["expected_outputs"]}))
+            output = self.cli_stage(
+                output_root,
+                suffixes,
+                overwrite=args.get("overwrite", False),
+                expected_spec=spec,
+                plan_temp_dir=plan_temp_dir,
+            )
+            staged_plan = resolve_designer_baker_plan(
+                source,
+                stage_dir=output["stage"],
+                output_root=output_root,
+            )
+            staged_plan_file = plan_temp_dir / "staged_plan.json"
+            staged_plan_bytes = json.dumps(staged_plan["rewritten_plan"], ensure_ascii=False, indent=2).encode("utf-8")
+            staged_plan_file.write_bytes(staged_plan_bytes)
+            executed_plan_sha256 = hashlib.sha256(staged_plan_bytes).hexdigest()
+        except Exception:
+            shutil.rmtree(plan_temp_dir, ignore_errors=True)
+            raise
+
+        argv = ["run", "--json", str(staged_plan_file)] + extra_flags
+        details = {
+            "source_plan_path": source,
+            "source_plan_sha256": preflight_plan["source_plan_sha256"],
+            "executed_plan_path": str(staged_plan_file),
+            "executed_plan_sha256": executed_plan_sha256,
+            "schema_kind": staged_plan["schema_kind"],
+            "working_directory": str(Path(source).parent),
+            "output_policy": "isolated_staged_plan_copy; atomic_publish_on_full_write_set_match; original_plan_unmodified",
+            "expected_outputs": [item["destination"] for item in preflight_plan["expected_outputs"]],
+        }
+        return self.queue_cli(
+            "substance3d_baker",
+            argv,
+            args,
+            output=output,
+            cwd=Path(source).parent,
+            details=details,
+        )

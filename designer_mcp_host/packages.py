@@ -1,8 +1,139 @@
+import hashlib
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 from substance_mcp_common.errors import PreconditionError, HostError
 from .base import same, NATIVE_ERRORS
 from .codec import sdk, cls_name, vector
+
+
+def verify_sbs_backup(
+    path,
+    *,
+    expected_uid=None,
+    expected_identifiers=None,
+    expected_dependencies=None,
+    reopen_probe=None,
+) -> dict:
+    """Verify a saved .sbs file is nonempty, readable, valid XML, and matches identifiers/refs (DS-07)."""
+    target = Path(path)
+    issues = []
+    if not target.is_file() or target.is_symlink():
+        return {
+            "valid_recovery_basis": False,
+            "path": str(target),
+            "bytes": 0,
+            "sha256": None,
+            "reopenable": False,
+            "issues": ["file_missing_or_symlink"],
+        }
+    size = target.stat().st_size
+    if size <= 0:
+        return {
+            "valid_recovery_basis": False,
+            "path": str(target),
+            "bytes": 0,
+            "sha256": None,
+            "reopenable": False,
+            "issues": ["empty_file"],
+        }
+    try:
+        raw = target.read_bytes()
+    except OSError as exc:
+        return {
+            "valid_recovery_basis": False,
+            "path": str(target),
+            "bytes": size,
+            "sha256": None,
+            "reopenable": False,
+            "issues": [f"read_error:{exc}"],
+        }
+    sha256 = hashlib.sha256(raw).hexdigest()
+    upper = raw.replace(b"\x00", b"").upper()
+    if b"<!DOCTYPE" in upper or b"<!ENTITY" in upper:
+        return {
+            "valid_recovery_basis": False,
+            "path": str(target),
+            "bytes": len(raw),
+            "sha256": sha256,
+            "reopenable": False,
+            "issues": ["xml_dtd_or_entity_rejected"],
+        }
+    try:
+        root = ET.fromstring(raw)
+    except (ET.ParseError, ValueError) as exc:
+        return {
+            "valid_recovery_basis": False,
+            "path": str(target),
+            "bytes": len(raw),
+            "sha256": sha256,
+            "reopenable": False,
+            "issues": [f"xml_parse_error:{exc}"],
+        }
+    if root.tag != "package":
+        issues.append(f"unexpected_root_tag:{root.tag}")
+
+    file_uid_node = root.find("fileUID")
+    observed_uid = file_uid_node.get("v") if file_uid_node is not None else None
+    if expected_uid and observed_uid and observed_uid != expected_uid:
+        issues.append(f"uid_mismatch:expected={expected_uid},observed={observed_uid}")
+
+    observed_ids = set()
+    content = root.find("content")
+    if content is not None:
+        for elem in content.iter():
+            if elem.tag in ("graph", "function", "resource", "group"):
+                ident = elem.find("identifier")
+                if ident is not None and ident.get("v"):
+                    observed_ids.add(ident.get("v"))
+    missing_identifiers = sorted(set(expected_identifiers or ()) - observed_ids)
+    if missing_identifiers:
+        issues.append("missing_identifiers")
+
+    observed_deps = set()
+    deps_el = root.find("dependencies")
+    if deps_el is not None:
+        for dep in deps_el.findall("dependency"):
+            fn = dep.find("filename")
+            if fn is not None and fn.get("v") and fn.get("v") != "?himself":
+                observed_deps.add(fn.get("v"))
+    missing_dependencies = []
+    for exp_dep in (expected_dependencies or ()):
+        if not exp_dep or exp_dep == "?himself":
+            continue
+        exp_name = Path(exp_dep).name.casefold()
+        if not any(
+            obs == exp_dep or Path(obs).name.casefold() == exp_name
+            for obs in observed_deps
+        ):
+            missing_dependencies.append(exp_dep)
+    if missing_dependencies:
+        issues.append("missing_dependencies")
+
+    reopenable = not issues
+    if reopenable and reopen_probe is not None:
+        try:
+            probe_ok = reopen_probe(str(target))
+            if not probe_ok:
+                reopenable = False
+                issues.append("reopen_probe_failed")
+        except Exception as exc:
+            reopenable = False
+            issues.append(f"reopen_probe_error:{exc}")
+
+    return {
+        "valid_recovery_basis": reopenable and not issues,
+        "path": str(target),
+        "bytes": len(raw),
+        "sha256": sha256,
+        "reopenable": reopenable,
+        "observed_uid": observed_uid,
+        "observed_identifiers": sorted(observed_ids),
+        "missing_identifiers": missing_identifiers,
+        "observed_dependencies": sorted(observed_deps),
+        "missing_dependencies": missing_dependencies,
+        "issues": issues,
+    }
 
 
 class Packages:
@@ -53,6 +184,18 @@ class Packages:
         self.editable(package)
         mode = args.get("mode", "save")
         path = package.getFilePath()
+
+        # Capture pre-save identifiers and dependencies for DS-07 backup verification.
+        expected_uid = package.getUID()
+        expected_identifiers = [
+            r.getIdentifier() for r in (package.getChildrenResources(True) or [])
+            if getattr(r, "getIdentifier", None) and r.getIdentifier()
+        ]
+        expected_dependencies = [
+            d.getFilePath() for d in (package.getDependencies() or [])
+            if d.getFilePath()
+        ]
+
         if mode == "save":
             if "path" in args or not path:
                 raise PreconditionError("save_as_required", "Use mode=as and an explicit SBS path for Save As.")
@@ -67,7 +210,34 @@ class Packages:
                 self.app.getPackageMgr().savePackageAs(package, path)
         if not Path(path).is_file():
             raise HostError("save_output_missing", "Native save returned without a file.")
-        return {"package": self.package_info(package), "saved_path": path, "mode": mode, "bytes": Path(path).stat().st_size}
+
+        verification = verify_sbs_backup(
+            path,
+            expected_uid=expected_uid if mode != "copy" else None,
+            expected_identifiers=expected_identifiers,
+            expected_dependencies=expected_dependencies,
+            reopen_probe=getattr(self, "_sbs_reopen_probe", None),
+        )
+        if not verification["valid_recovery_basis"]:
+            raise HostError(
+                "backup_verification_failed",
+                "Saved SBS file failed readability/identifier/reference verification and is not a valid recovery basis.",
+                {
+                    "saved_path": path,
+                    "mode": mode,
+                    "valid_recovery_basis": False,
+                    "verification": verification,
+                },
+            )
+        return {
+            "package": self.package_info(package),
+            "saved_path": path,
+            "mode": mode,
+            "bytes": verification["bytes"],
+            "sha256": verification["sha256"],
+            "valid_recovery_basis": True,
+            "verification": verification,
+        }
 
     def op_package_unload(self, args):
         package = self.resolve(args["package"], "package")
@@ -196,10 +366,26 @@ class Packages:
     def op_resource_delete(self, args):
         resource = self.resolve(args["resource"], "resource")
         self.editable(resource)
+        preflight = self.deletion_preflight(resource)
+        if preflight["referenced"]:
+            raise PreconditionError(
+                "resource_referenced",
+                "Refusing unattended deletion of a referenced resource; rebind or remove references first.",
+                preflight,
+            )
+        if preflight["dependency_scope_incomplete"]:
+            raise PreconditionError(
+                "dependency_scope_incomplete",
+                "Dependency scan scope is incomplete; refusing unattended resource deletion.",
+                preflight,
+            )
         url = resource.getUrl()
+        pkg = self.package_of(resource)
         resource.delete()
         self.ctx.refs.remove(args["resource"])
-        return {"deleted": url}
+        if hasattr(self, "invalidate_fingerprint"):
+            self.invalidate_fingerprint(package=pkg)
+        return {"deleted": url, "preflight": preflight}
 
     def op_metadata(self, args):
         target = self.resolve(args["target"])

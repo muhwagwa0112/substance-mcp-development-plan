@@ -1,17 +1,30 @@
-import dataclasses
 import collections
+import dataclasses
 import enum
-import hashlib
 import json
+import locale
 import math
 from pathlib import Path
+import platform
 import time
 import uuid
+from .build_info import package_build_info
 from .errors import HostError, PreconditionError
 from .jobs import Jobs
 from .protocol import core_tools
-from .validation import validate
-from .scope import feature_scope, PLAN_REPOSITORY, PLAN_REVISION
+from .request_ledger import (
+    ALLOWED_ENVELOPE_MERGE_KEYS,
+    ENVELOPE_STATUSES,
+    Envelope,
+    RawPayload,
+    RequestLedger,
+    build_request_lookup_payload,
+    is_control_operation,
+    normalize_effect,
+    request_digest,
+)
+from .scope import PLAN_REPOSITORY, PLAN_REVISION, feature_scope
+from .validation import audit_schema_keywords, validate
 
 
 def json_value(value):
@@ -56,6 +69,8 @@ class References:
         c = self.context
         if not isinstance(ref, dict) or ref.get("session") != c.session_id or ref.get("document") != c.document_id:
             raise PreconditionError("stale_reference", "Reference belongs to another session/document.")
+        if c.resync_required and c.writing:
+            raise PreconditionError("resync_required", "Document state is uncertain after an unknown outcome; inspect status and refresh references first.")
         record = self.objects.get(ref.get("handle"))
         if record is None or (kind is not None and record[0] != kind) or ref.get("kind") != record[0]:
             raise PreconditionError("invalid_reference", "Unknown reference or wrong native object kind.")
@@ -79,9 +94,11 @@ class Context:
         self.revision, self.writing, self.write_revision = 0, False, None
         self.current_operation, self.request_deadline = None, None
         self.reload_pending = False
+        self.resync_required = False
         self.refs, self.jobs = References(self), Jobs(self)
         self.cleanup_errors, self.runtime_cleanup = [], []
         self._fingerprint, self.registry = None, None
+        self._fingerprint_revision = None
         adapter.ctx = self
 
     def encode(self, value):
@@ -109,6 +126,7 @@ class Context:
             self.refs.clear()
             self.document_id = str(uuid.uuid4())
             self._fingerprint = None
+            self._fingerprint_revision = None
             self.bump()
         getter = getattr(self.adapter, "fingerprint", None)
         if fingerprint and getter is not None:
@@ -116,10 +134,28 @@ class Context:
             if self._fingerprint is not None and current != self._fingerprint:
                 self.bump()
             self._fingerprint = current
+            self._fingerprint_revision = self.revision
+            if not self.jobs.active():
+                self.resync_required = False
+        elif fingerprint and not self.jobs.active():
+            self.resync_required = False
+
+    def content_witness(self):
+        getter = getattr(self.adapter, "fingerprint", None)
+        if getter is None:
+            return None
+        try:
+            raw = json.dumps(json_value(getter()), sort_keys=True, separators=(",", ":")).encode("utf-8")
+            import hashlib
+            return hashlib.sha256(raw).hexdigest()
+        except Exception:
+            return None
 
     def status(self):
+        self.sync_document(fingerprint=not bool(self.jobs.active() or self.adapter.status().get("busy")))
         return {**self.adapter.status(), "product": self.product, "session": self.session_id,
                 "document": self.document_id, "revision": self.revision,
+                "resync_required": self.resync_required,
                 "jobs": [job.snapshot() for job in self.jobs.active()]}
 
     def require_project(self):
@@ -133,50 +169,122 @@ class Context:
 
 class Registry:
     def __init__(self, context):
-        self.ctx, self.responses, self.evidence, self.operations = context, {}, set(), {}
+        self.ctx = context
+        self.ledger = RequestLedger()
+        # Backwards-compatible alias for tests/inspectors expecting .responses
+        self.responses = self.ledger._writes
+        self.evidence = set()
+        self.evidence_records = {}  # (host_build, session, operation, profile) -> record
+        self.operations = {}
         self.outcomes = collections.deque(maxlen=100)
         context.registry = self
         product = context.product
-        handlers = [lambda c,a: c.status(), self.capabilities,
-                    lambda c,a: c.jobs.get(a["job_id"]).snapshot(),
-                    lambda c,a: [job.snapshot() for job in c.jobs.items.values()],
-                    lambda c,a: c.jobs.get(a["job_id"]).cancel(), self.refresh, self.request_get, self.reload, self.diagnostics, self.window_target]
-        for descriptor, handler in zip(core_tools(product), handlers):
-            self.add(descriptor, handler)
+        core_descriptors = core_tools(product)
+        core_handler_map = {
+            product + "_status": lambda c, a: c.status(),
+            product + "_capabilities": self.capabilities,
+            product + "_job_get": lambda c, a: c.jobs.get(a["job_id"]).snapshot(),
+            product + "_job_list": lambda c, a: [job.snapshot() for job in c.jobs.items.values()],
+            product + "_job_cancel": lambda c, a: c.jobs.get(a["job_id"]).cancel(),
+            product + "_reference_refresh": self.refresh,
+            product + "_request_get": self.request_get,
+            product + "_bridge_reload": self.reload,
+            product + "_diagnostics": self.diagnostics,
+            product + "_window_target": self.window_target,
+        }
+        descriptor_names = [d["name"] for d in core_descriptors]
+        if len(descriptor_names) != len(set(descriptor_names)):
+            raise ValueError("Duplicate core tool descriptor name.")
+        if set(descriptor_names) != set(core_handler_map):
+            missing = sorted(set(descriptor_names) - set(core_handler_map))
+            extra = sorted(set(core_handler_map) - set(descriptor_names))
+            raise ValueError(f"Core tool/handler mismatch: missing={missing}, extra={extra}")
+        for descriptor in core_descriptors:
+            self.add(descriptor, core_handler_map[descriptor["name"]])
+        seen_domain = set()
         for descriptor in context.adapter.tools:
-            handler = context.adapter.handlers.get(descriptor["name"])
+            name = descriptor["name"]
+            if name in seen_domain:
+                raise ValueError("Duplicate domain tool descriptor: " + name)
+            seen_domain.add(name)
+            handler = context.adapter.handlers.get(name)
             if handler is None:
-                raise ValueError("Missing domain handler: " + descriptor["name"])
+                raise ValueError("Missing domain handler: " + name)
             self.add(descriptor, handler)
+        extra_handlers = set(context.adapter.handlers) - seen_domain
+        if extra_handlers:
+            raise ValueError("Unregistered domain handlers without descriptors: " + ", ".join(sorted(extra_handlers)))
 
     def add(self, descriptor, handler):
         if descriptor["name"] in self.operations:
             raise ValueError("Duplicate domain operation: " + descriptor["name"])
+        unsupported = audit_schema_keywords(descriptor.get("inputSchema", {}))
+        if unsupported:
+            raise ValueError(f"Unsupported schema keywords in {descriptor['name']}: {unsupported}")
         self.operations[descriptor["name"]] = descriptor, handler
+
+    def record_evidence(self, operation, *, evidence_kind="direct_call", profile=None):
+        host_version = self.ctx.adapter.status().get("host_version")
+        key = (str(host_version), self.ctx.session_id, operation, str(profile or "default"))
+        self.evidence.add(operation)
+        self.evidence_records[key] = {
+            "host_build": host_version,
+            "session": self.ctx.session_id,
+            "operation": operation,
+            "profile": profile or "default",
+            "evidence_kind": evidence_kind,
+            "level": "native-observed",
+            "observed_at": time.time(),
+        }
+
+    def build_info(self):
+        descriptors = [desc for desc, _ in self.operations.values()]
+        return package_build_info(self.ctx.product, descriptors=descriptors)
 
     def capabilities(self, ctx, args):
         extra = getattr(ctx.adapter, "capabilities", lambda: {})()
-        return {**extra, "host_version": ctx.adapter.status().get("host_version"),
-                "development_plan": {"repository": PLAN_REPOSITORY, "revision": PLAN_REVISION,
-                                     "feature_groups": feature_scope(ctx.product),
-                                     "scope_is_completion_evidence": False},
-                "operations": [{"id": name, "route": desc["route"],
-                                "implementation_state": desc.get("implementation_state", "implemented"),
-                                "runtime_state": "observed_success" if name in self.evidence else "unprobed",
-                                "mutates": desc["mutates"], "input_schema": desc["inputSchema"]}
-                               for name, (desc, handler) in self.operations.items()]}
+        host_version = ctx.adapter.status().get("host_version")
+        return {
+            **extra,
+            "host_version": host_version,
+            "build_info": self.build_info(),
+            "evidence_scope": "session_and_host_build",
+            "evidence_records": list(self.evidence_records.values()),
+            "development_plan": {
+                "repository": PLAN_REPOSITORY,
+                "revision": PLAN_REVISION,
+                "feature_groups": feature_scope(ctx.product),
+                "scope_is_completion_evidence": False,
+            },
+            "operations": [
+                {
+                    "id": name,
+                    "route": desc["route"],
+                    "implementation_state": desc.get("implementation_state", "implemented"),
+                    "runtime_state": "observed_success" if name in self.evidence else "unprobed",
+                    "mutates": desc["mutates"],
+                    "input_schema": desc["inputSchema"],
+                }
+                for name, (desc, handler) in self.operations.items()
+            ],
+        }
 
     def refresh(self, ctx, args):
         ctx.refs.resolve(args["target"], refresh=True)
         return {**args["target"], "revision": ctx.revision}
 
     def request_get(self, ctx, args):
-        result = self.responses.get(args["request_id"])
-        if result is None:
+        target_id = args["request_id"]
+        if self.ledger.is_inflight(target_id):
+            raise PreconditionError("request_in_flight", "Request is still running; no-effect is not established.")
+        stored, job_receipt = self.ledger.lookup(target_id)
+        if stored is None:
             raise PreconditionError("request_not_observed", "Request is unknown or still running; no-effect is not established.")
-        return result[1]
+        return build_request_lookup_payload(stored, job_receipt=job_receipt)
 
     def reload(self, ctx, args):
+        if ctx.jobs.active():
+            raise PreconditionError("busy", "Cannot reload bridge while a native job is active.")
         callback = getattr(ctx, "schedule_reload", None)
         if callback is None:
             raise PreconditionError("reload_unavailable", "This host does not provide its fixed-module reload path.")
@@ -187,15 +295,54 @@ class Registry:
 
     def diagnostics(self, ctx, args):
         import sys
-        from PySide6 import QtCore
+        qt_version = None
+        dpi = None
+        try:
+            from PySide6 import QtCore, QtGui
+            qt_version = QtCore.qVersion()
+            app = QtGui.QGuiApplication.instance()
+            if app is not None and app.primaryScreen() is not None:
+                dpi = {"logical_dpi": app.primaryScreen().logicalDotsPerInch(),
+                       "device_pixel_ratio": app.primaryScreen().devicePixelRatio()}
+        except Exception:
+            pass
         prefixes = (ctx.product + "_mcp_host", ctx.product + "_mcp_contract", "substance_mcp_common")
         modules = [{"name": name, "path": getattr(module, "__file__", None)}
-                   for name, module in list(sys.modules.items()) if any(name == p or name.startswith(p + ".") for p in prefixes)]
-        return {"python": sys.version.split()[0], "qt": QtCore.qVersion(),
-                "session": ctx.session_id, "modules": sorted(modules, key=lambda item: item["name"]),
-                "recent_outcomes": list(self.outcomes)[-args.get("limit", 20):],
-                "request_arguments_included": False, "native_document_contents_included": False,
-                "cleanup_errors": ctx.cleanup_errors[-20:]}
+                   for name, module in list(sys.modules.items())
+                   if any(name == p or name.startswith(p + ".") for p in prefixes)]
+        recent = list(self.outcomes)[-args.get("limit", 20):]
+        failure_counts = {}
+        for item in self.outcomes:
+            code = item.get("error_code")
+            if code:
+                failure_counts[code] = failure_counts.get(code, 0) + 1
+        binfo = self.build_info()
+        return {
+            "product": ctx.product,
+            "host_version": ctx.adapter.status().get("host_version"),
+            "python": sys.version.split()[0],
+            "qt": qt_version,
+            "os": {"system": platform.system(), "release": platform.release(), "version": platform.version()},
+            "locale": locale.getlocale()[0],
+            "dpi": dpi,
+            "contract_hash": binfo.get("contract_hash"),
+            "build_info": binfo,
+            "session": ctx.session_id,
+            "resync_required": ctx.resync_required,
+            "ledger": {
+                "write_count": self.ledger.write_count,
+                "max_writes": self.ledger.max_writes,
+                "write_bytes": self.ledger.write_bytes,
+                "read_count": self.ledger.read_count,
+            },
+            "request_job_links": self.ledger.request_job_links(limit=args.get("limit", 20)),
+            "modules": sorted(modules, key=lambda item: item["name"]),
+            "recent_outcomes": recent,
+            "failure_summary": failure_counts,
+            "request_arguments_included": False,
+            "native_document_contents_included": False,
+            "cleanup_errors": ctx.cleanup_errors[-20:],
+        }
 
     def window_target(self, ctx, args):
         from .window_target import describe
@@ -205,30 +352,59 @@ class Registry:
             root = ctx.adapter.ui.main_window()
         else:
             raise PreconditionError("window_capture_unavailable", "The host has no fixed main-window provider.")
-        return {**describe(root), "session": ctx.session_id, "document": ctx.document_id, "revision": ctx.revision}
+        idle = not bool(ctx.jobs.active() or ctx.adapter.status().get("busy"))
+        ctx.sync_document(fingerprint=idle)
+        witness = ctx.content_witness() if idle else None
+        return {
+            **describe(root),
+            "session": ctx.session_id,
+            "document": ctx.document_id,
+            "document_generation": ctx.revision,
+            "revision": ctx.revision,
+            "idle": idle,
+            "content_witness": witness,
+            "content_observation_supported": witness is not None,
+            "resync_required": ctx.resync_required,
+            "renderer_completion_established": False,
+        }
 
     def dispatch(self, request):
         request_id, operation, args = request["request_id"], request["operation"], request.get("args", {})
-        digest = hashlib.sha256(json.dumps({"operation": operation, "args": args}, sort_keys=True).encode()).hexdigest()
+        digest = request_digest(operation, args)
         response = {"request_id": request_id, "status": "success", "warnings": [], "changes_applied": False}
         c, begun = self.ctx, False
         adapter_scope = False
+        reserved = False
+        is_mutating = False
+        is_control = is_control_operation(operation)
+        record_write = True
         try:
-            previous = self.responses.get(request_id)
-            if previous is not None:
-                if previous[0] != digest:
-                    raise PreconditionError("request_id_reused", "Request ID was already used with different arguments.")
-                return previous[1]
-            if len(self.responses) >= 8192:
-                raise PreconditionError("session_request_limit", "Reconnect to a fresh session before submitting more operations.")
             if operation not in self.operations:
                 raise PreconditionError("unsupported", "Unknown domain operation.")
             descriptor, handler = self.operations[operation]
-            if c.reload_pending and descriptor["mutates"]:
+            is_mutating = bool(descriptor["mutates"])
+            mode, existing = self.ledger.begin(
+                c.session_id, request_id, digest, operation,
+                mutates=is_mutating, control=is_control,
+                target=args.get("target") if isinstance(args, dict) else None,
+                intent_id=request.get("intent_id"),
+            )
+            if mode == "replay":
+                return existing
+            if mode == "in_flight":
+                existing["observed_revision"] = c.revision
+                return existing
+            reserved = True
+            if c.reload_pending and is_mutating:
                 raise PreconditionError("reload_pending", "Wait for the new session before submitting another mutation.")
             if request["deadline"] < time.time():
                 raise PreconditionError("deadline_expired", "Request expired before host execution.")
             validate(descriptor["inputSchema"], args)
+            if is_mutating and not is_control and c.resync_required:
+                raise PreconditionError(
+                    "resync_required",
+                    "Document state became uncertain after a previous unknown outcome; call status to resync before mutating.",
+                )
             begin_request = getattr(c.adapter, "begin_request", None)
             if begin_request is not None:
                 adapter_scope = True
@@ -238,44 +414,71 @@ class Registry:
                 c.require_idle()
             if descriptor["requires_project"]:
                 c.require_project()
-            if descriptor["mutates"] and args.get("expected_revision", c.revision) != c.revision:
+            if is_mutating and not is_control and args.get("expected_revision", c.revision) != c.revision:
                 raise PreconditionError("revision_conflict", "Document revision changed.")
-            c.writing, c.write_revision = descriptor["mutates"], c.revision
+            c.writing, c.write_revision = is_mutating and not is_control, c.revision
             c.current_operation, c.request_deadline = operation, request["deadline"]
             begun = True
             result = handler(c, args)
-            envelope = isinstance(result, dict) and result.get("status") in {"accepted", "partial_failure", "outcome_unknown", "unsupported", "removed_in_host"}
-            if envelope:
-                response.update(c.encode(result))
+            explicit_changes = None
+            effect_scope = None
+            if isinstance(result, RawPayload):
+                response["data"] = c.encode(result.value)
+            elif isinstance(result, Envelope):
+                encoded_fields = c.encode(result.fields)
+                explicit_changes = encoded_fields.pop("changes_applied", None)
+                effect_scope = encoded_fields.pop("effect_scope", None)
+                for key, val in encoded_fields.items():
+                    if key in ALLOWED_ENVELOPE_MERGE_KEYS:
+                        response[key] = val
+            elif (
+                isinstance(result, dict)
+                and result.get("status") in ENVELOPE_STATUSES
+                and "request_id" not in result
+                and "original_response" not in result
+            ):
+                encoded_env = c.encode(result)
+                explicit_changes = encoded_env.pop("changes_applied", None)
+                effect_scope = encoded_env.pop("effect_scope", None)
+                for key, val in encoded_env.items():
+                    if key in ALLOWED_ENVELOPE_MERGE_KEYS:
+                        response[key] = val
             else:
                 response["data"] = c.encode(result)
-            if descriptor["mutates"]:
+            # Enforce request_id immutability unconditionally (R01).
+            response["request_id"] = request_id
+            if is_control and operation.endswith("_job_cancel"):
+                effect_scope = effect_scope or "job_control"
+            changes, scope, should_bump, requires_resync = normalize_effect(
+                is_mutating, response["status"], explicit_changes, effect_scope
+            )
+            response["changes_applied"] = changes
+            response["effect_scope"] = scope
+            if should_bump:
                 c.bump()
                 c._fingerprint = None
-                # Domain handlers may prove that a failed start changed
-                # nothing, or report an uncertain/partially applied result.
-                # Preserve that evidence instead of treating every return
-                # from a mutating tool as a successful write.
-                if envelope and "changes_applied" in result:
-                    changed = result["changes_applied"]
-                    if type(changed) is not bool and not (isinstance(changed, str) and changed in {"pending", "unknown"}):
-                        raise HostError("invalid_change_outcome", "The domain handler returned an invalid changes_applied value.")
-                    response["changes_applied"] = changed
-                else:
-                    response["changes_applied"] = (
-                        "pending" if response["status"] == "accepted" else
-                        "unknown" if response["status"] in {"partial_failure", "outcome_unknown"} else
-                        False if response["status"] in {"unsupported", "removed_in_host"} else True)
+            if requires_resync:
+                c.resync_required = True
+            if changes is True or changes == "pending":
                 c.refresh_ref_revisions(response)
             if response["status"] == "success":
-                self.evidence.add(operation)
+                self.record_evidence(operation, evidence_kind="direct_call")
         except Exception as exc:
+            if getattr(exc, "code", None) == "session_write_limit":
+                record_write = False
             changed = begun and c.writing and getattr(exc, "changes_applied", None) is not False
-            response.update(status="partial_failure" if changed else "error", changes_applied="unknown" if changed else False,
-                            error={"code": getattr(exc, "code", type(exc).__name__), "message": str(exc), "data": c.encode(getattr(exc, "data", None))})
+            response.update(
+                request_id=request_id,
+                status="partial_failure" if changed else "error",
+                changes_applied="unknown" if changed else False,
+                effect_scope="unknown" if changed else "none",
+                error={"code": getattr(exc, "code", type(exc).__name__), "message": str(exc),
+                       "data": c.encode(getattr(exc, "data", None))},
+            )
             if changed:
                 c.bump()
                 c._fingerprint = None
+                c.resync_required = True
                 response["recovery"] = {"message": "Read affected document/job state; applied changes may remain."}
         finally:
             if adapter_scope:
@@ -286,9 +489,18 @@ class Registry:
                     response.setdefault("warnings", []).append({"code": "adapter_request_cleanup_failed", "message": str(exc)})
             c.writing, c.write_revision, c.current_operation = False, None, None
         response["observed_revision"] = c.revision
-        self.outcomes.append({"time": time.time(), "request_id": request_id, "operation": operation,
-                              "status": response["status"], "changes_applied": response["changes_applied"],
-                              "error_code": (response.get("error") or {}).get("code")})
-        if request_id not in self.responses:
-            self.responses[request_id] = digest, response
+        self.outcomes.append({
+            "time": time.time(),
+            "request_id": request_id,
+            "operation": operation,
+            "status": response["status"],
+            "changes_applied": response["changes_applied"],
+            "job_id": response.get("job_id"),
+            "error_code": (response.get("error") or {}).get("code"),
+        })
+        if reserved:
+            self.ledger.finish(
+                request_id, digest, response,
+                mutates=is_mutating, control=is_control, record_write=record_write,
+            )
         return response

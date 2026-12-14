@@ -226,7 +226,7 @@ def export_layer(ctx, args):
     tiles = _tile_snapshot(node)
     watch = history.Watch("layer_export", group=False)
     try:
-        job = ctx.jobs.create("layer_export")
+        job = ctx.jobs.create("layer_export", operation="painter_layer_export")
     except Exception:
         watch.close()
         raise
@@ -329,7 +329,6 @@ def export_layer(ctx, args):
                     return
                 records = _inventory(stage, uid, tiles)
                 files = _publish(records, uid, path, args.get("overwrite", False))
-                ctx.registry.evidence.add("painter_layer_export")
                 job.succeed({"uid": uid, "raster_scope": "native_layer_channels", "files": files,
                              "exported_file_count": len(files), "completed": True,
                              "native_channel_aliases_readback_available": False, "blank_channels_inferred": False,

@@ -165,6 +165,20 @@ class Adapter:
 
     def begin_request(self, request_id, operation):
         # IDs/arguments are never logged or retained by the membership cache.
+        from substance_mcp_common.request_ledger import is_control_operation
+        if self.output.has_active_fence() and not is_control_operation(operation):
+            descriptor = None
+            if self.ctx is not None and self.ctx.registry is not None:
+                entry = self.ctx.registry.operations.get(operation)
+                if entry is not None:
+                    descriptor = entry[0]
+            if descriptor is not None and descriptor.get("mutates"):
+                raise PreconditionError(
+                    "native_operation_fence_active",
+                    "A prior native export/compute operation is fenced pending terminal callback or verified host recovery. "
+                    "Read-only status and diagnostics remain available; mutations and automatic retries are blocked.",
+                    self.output.fence_status(),
+                )
         self._request_scopes.append(self._asset_snapshot.begin())
         self._request_operations.append(operation)
 
@@ -257,8 +271,8 @@ class Adapter:
         if self._asset_read_requires_reopen:
             raise PreconditionError("native_ui_edit_requires_reopen",
                 "Native asset enumeration is unavailable after this UI edit. Save using the application UI and reopen the project before querying assets; do not repeat the edit.")
-        if self.output.operations:
-            raise PreconditionError("native_controller_active", "Asset enumeration is refused while this bridge owns a native export/compute controller. This is not a global Sampler computation-ready getter.")
+        if self.output.operations or self.output.has_active_fence():
+            raise PreconditionError("native_controller_active", "Asset enumeration is refused while this bridge owns or fences a native export/compute controller. This is not a global Sampler computation-ready getter.")
         return self._asset_snapshot.get(self.document_state.epoch, self._fetch_project_assets, refresh=refresh)
 
     def _fetch_project_assets(self):
@@ -372,7 +386,9 @@ class Adapter:
         self._last_status = {"host_version": app.applicationVersion() if app else None,
                 "project_open": bool(path or self._project_known),
                 "path": path, "dirty": dirty["dirty"],
-                "busy": bool(self.output.operations or self.workflows.busy()),
+                "busy": bool(self.output.operations or self.output.has_active_fence() or self.workflows.busy()),
+                "native_operation_fence": self.output.fence_status(),
+                "save_fence": self.project.save_fence_status(),
                 "dirty_state": dirty["dirty_state"],
                 "asset_read_requires_reopen": self._asset_read_requires_reopen,
                 "project_state": self.document_state.state,
@@ -398,31 +414,63 @@ class Adapter:
             return [self.encode(item) for item in value]
         raise HostError("unserialized_sampler_value", "No explicit serializer for " + type(value).__name__)
 
+    def route_classification(self):
+        stable_python = sorted(
+            t["name"] for t in self.tools
+            if t.get("route") in ("python", "native_domain_readback", "native_domain_adapter")
+        )
+        version_specific_qt = sorted(
+            t["name"] for t in self.tools
+            if str(t.get("route", "")).startswith(("qt_", "installed_qml_"))
+        )
+        return {
+            "stable_python_api_routes": stable_python,
+            "version_specific_qt_ui_routes": version_specific_qt,
+            "total_domain_tools": len(self.tools),
+            "ui_enabled_is_not_verified_support": True,
+            "live_evidence_required_for_ui_support": True,
+        }
+
     def capabilities(self):
         return {"native_api": "substance_sampler", "material_models": self.catalog.types(self.ctx, {}).get("MaterialModel", []),
+                "route_classification": self.route_classification(),
+                "automation_boundaries": {
+                    "public_project_create": "refused_in_6_0_4_use_custom_project_ui_wizard",
+                    "material_model_conversion": "asm_to_openpbr_only_requires_ui_confirmation_and_reopen",
+                    "layer_move": "rejects_image_opacity_channel_and_requires_save_reopen_verification",
+                    "usd_export": "windows_only_writer_lock_profile_no_overwrite",
+                    "native_operation_fence": "retained_until_real_terminal_callback_or_verified_host_recovery",
+                },
                 "native_readiness": {"gui_thread_required_by_bridge": True,
                     "global_native_computation_ready_getter": False, "global_project_mutex_state_available": False,
-                    "busy_scope": "bridge_jobs_controllers_and_batches_only", "blocking_wait_injected_as_guard": False},
+                    "busy_scope": "bridge_jobs_controllers_fences_and_batches_only", "blocking_wait_injected_as_guard": False},
                 "types_operation": "sampler_types", "catalog_operation": "sampler_catalog",
                 "reference_identity": {"persistent_native_uid": False, "document_epoch": "session_and_observed_project_path",
                     "same_path_external_reopen": "not_authoritatively_observable", "layers": "retained_native_target_and_stack_generation",
                     "assets": "retained_native_target_unique_current_name_witness",
-                    "same_name_external_replacement": "not_authoritatively_observable_public_API_has_no_UUID_or_value_equality",
+                    "same_name_external_replacement": "held_as_reference_ambiguous_when_detectable_public_API_has_no_UUID",
                     "confirmed_unsaved": "retained_across_unchanged_empty_path_reads",
                     "external_unsaved_close": "not_observable_without_a_host_UI_document_observer"},
-                "physical_size": {"native_unit": "cm", "input_units": ["m", "cm", "mm", "in"],
+                "physical_size": {"native_unit": "cm", "normalized_model_unit": "m", "input_units": ["m", "cm", "mm", "in"],
                     "evidence": "Installed 6.0.4 executable: PhysicalSizeUtils.prettyPrint uses GUIApp.Units.stringToMeter(vector3.x, cm)."},
-                "computation": {"method": "temporary_png_export_controller_barrier", "temporary_outputs_removed": True,
-                    "cost": "Renders and writes temporary PNGs at native document resolution.",
+                "computation": {"method": "temporary_png_export_controller_barrier_or_verified_final_export",
+                    "temporary_outputs_removed": True,
+                    "default_timeout_seconds": self.output.default_compute_timeout,
+                    "default_cancel_grace_seconds": self.output.default_cancel_grace,
+                    "final_export_subsumes_barrier_when_guaranteed": self.output.final_export_guarantees_compute,
+                    "cost": "Temporary barrier renders and writes PNGs at native document resolution; skipped when verified final native export guarantees graph compute completion (reduces intermediate file I/O and observation calls).",
                     "wait_for_computation": "not_called_thread_context_unverified"},
-                "export": {**self.output.capabilities(), "method": "Asset.export_material", "completion": "native_controller_callbacks_and_output_readback",
+                "export": {**self.output.capabilities(), "method": "Asset.export_material",
+                    "completion": "native_controller_callbacks_staged_manifest_and_atomic_publish",
                     "callback_dispatch": "queued_to_Qt_main_thread", "deprecated_export": "not_used",
-                    "timeout": "native_cancel_request_then_terminal_callback", "wait_for": "not_used_for_polling"},
+                    "timeout": "finite_default_deadline_native_cancel_then_cancel_grace_fence", "wait_for": "not_used_for_polling"},
                 "batch": {"scope": "one_native_job_per_item_sequential", "whole_batch_tracking": "sampler_batch_get",
+                    "preflight_collision_matrix": True,
+                    "durable_workflow_store_optional": True,
                     "photo_directory": {"tool": "sampler_batch_photo_directory", "recursive": False,
                                         "source_grouping": "one_photo_per_asset"},
                     "accepted_job_id": "first_item_only", "rollback": False,
-                    "resume": {"tool": "sampler_batch_resume", "scope": "never_started_items_same_session_document",
+                    "resume": {"tool": "sampler_batch_resume", "scope": "never_started_items_same_session_or_durable_journal",
                                "automatic_retry": False, "unknown_outcome_or_cleanup_failure": "requires_recovery"}},
                 "ui_features": self.ui.capabilities()}
 
@@ -439,7 +487,7 @@ class Adapter:
         self.output.close()
         # Retain export controller owners if cancellation is still pending. Qt
         # callback delivery may outlive a panel or a bridge stop request.
-        if not self.output.operations:
+        if not self.output.operations and not self.output.has_active_fence():
             self.release_native_references()
         else:
             self.retained_after_stop.add(self)

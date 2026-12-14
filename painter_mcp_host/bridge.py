@@ -10,7 +10,7 @@ import uuid
 from PySide6.QtCore import QObject, Signal, Slot, Qt, QCoreApplication, QThread
 from painter_mcp_contract import PROTOCOL_VERSION
 from painter_mcp_contract.session import session_dir, private_directory
-from painter_mcp_contract.wire import receive, send
+from painter_mcp_contract.wire import FrameTooLargeError, receive, send, shrink_oversized_response
 from substance_mcp_common.session import process_start_time
 from .context import Context
 from .registry import Registry
@@ -50,6 +50,13 @@ class Server(socketserver.ThreadingTCPServer):
     request_queue_size = 16
 
 
+def _safe_send(sock, payload):
+    try:
+        send(sock, payload)
+    except FrameTooLargeError as exc:
+        send(sock, shrink_oversized_response(payload, exc.total_bytes, exc.max_bytes))
+
+
 class Handler(socketserver.BaseRequestHandler):
     def handle(self):
         bridge = self.server.bridge
@@ -57,11 +64,12 @@ class Handler(socketserver.BaseRequestHandler):
         try:
             request = receive(self.request)
             if not isinstance(request, dict) or not hmac.compare_digest(str(request.pop("token", "")), bridge.token):
-                send(self.request, {"status": "error", "error": {"code": "unauthorized", "message": "Invalid bridge session token."}})
+                _safe_send(self.request, {"status": "error", "changes_applied": False,
+                                          "error": {"code": "unauthorized", "message": "Invalid bridge session token."}})
                 return
             if request.get("protocol_version") != PROTOCOL_VERSION or request.get("session_id") != bridge.session_id:
-                send(self.request, {"request_id": request.get("request_id"), "status": "error", "changes_applied": False,
-                                    "error": {"code": "session_mismatch", "message": "Refresh discovery."}})
+                _safe_send(self.request, {"request_id": request.get("request_id"), "status": "error", "changes_applied": False,
+                                          "error": {"code": "session_mismatch", "message": "Refresh discovery."}})
                 return
             if (not isinstance(request.get("request_id"), str) or not 0 < len(request["request_id"]) <= 128
                     or not isinstance(request.get("operation"), str) or not isinstance(request.get("args", {}), dict)):
@@ -75,12 +83,12 @@ class Handler(socketserver.BaseRequestHandler):
                        "started": False, "expired": False}
             bridge.dispatcher.requested.emit(pending)
             if pending["ready"].wait(max(0, deadline - time.time())):
-                send(self.request, pending["response"])
+                _safe_send(self.request, pending["response"])
             else:
                 with pending["lock"]:
                     pending["expired"] = not pending["started"]
                     started = pending["started"]
-                send(self.request, {"request_id": request["request_id"],
+                _safe_send(self.request, {"request_id": request["request_id"],
                     "status": "outcome_unknown" if started else "error",
                     "error": {"code": "host_deadline", "message": "Host response deadline elapsed."},
                     "changes_applied": "unknown" if started else False})
@@ -122,7 +130,8 @@ class HostBridge:
         payload = {"protocol_version": PROTOCOL_VERSION, "session_id": self.session_id,
                    "product": "painter", "pid": os.getpid(), "started": time.time(),
                    "process_started": process_start_time(), "host": "127.0.0.1",
-                   "port": self.server.server_address[1], "token": self.token}
+                   "port": self.server.server_address[1], "token": self.token,
+                   "build_info": self.registry.build_info()}
         temp = self.path.with_suffix(".tmp")
         temp.write_text(json.dumps(payload), encoding="utf-8")
         if os.name != "nt":

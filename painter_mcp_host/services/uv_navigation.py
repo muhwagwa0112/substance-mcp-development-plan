@@ -64,7 +64,7 @@ def navigate(ctx, args, viewport):
         raise PreconditionError("uv_navigation_capture_mismatch", "Observed native pixels do not match the logical DPR-1 canvas.")
     watch = history.Watch("uv_navigation", group=False)
     try:
-        job = ctx.jobs.create("uv_navigation")
+        job = ctx.jobs.create("uv_navigation", operation="painter_uv_navigate")
     except Exception:
         watch.close()
         raise
@@ -144,7 +144,6 @@ def navigate(ctx, args, viewport):
                 changed += before_bytes[i:i+4] != after_bytes[i:i+4]
         if changed < max(64, (width-4)*(height-54)//1000):
             raise PainterError("uv_navigation_view_change_unconfirmed", "No sufficiently broad native canvas change was observed outside the toolbar and cursor regions.", {"changed_canvas_pixels": changed, "input_events_sent": state["sent"]})
-        ctx.registry.evidence.add("painter_uv_navigate")
         job.succeed({"operation": args["operation"], "points": points, "input_events_sent": state["sent"],
                      "native_canvas_pixels_changed": changed, "before_canvas_sha256": hashlib.sha256(before_bytes).hexdigest(),
                      "before_axes": state["before_axes"], "after_axes": after_axes,

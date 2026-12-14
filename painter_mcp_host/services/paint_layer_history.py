@@ -32,7 +32,9 @@ class OwnedRaster:
 
 def _raster_tiles(info):
     return tuple((tile["udim"], tuple(tile["uv_tile"]), tile["native_channel_name"],
-                  tile["sha256"], tile["width"], tile["height"]) for tile in info["tiles"])
+                  tile["sha256"], tile["width"], tile["height"],
+                  tile.get("sample_type", "uint8"), tile.get("channels", 4),
+                  tile.get("alpha", "straight")) for tile in info["tiles"])
 
 
 def own(ctx, watch, target, resolution, before, after, native_channel):
@@ -52,16 +54,15 @@ def own(ctx, watch, target, resolution, before, after, native_channel):
     map_identity = paint_layer_raster.map_identity(before)
     if map_identity != paint_layer_raster.map_identity(after):
         raise PainterError("history_raster_identity_mismatch", "Native export identity or encoding changed during the stroke.")
-    expected_tiles = sorted((udim, (tile["u"], tile["v"])) for udim, tile in tiles.items())
+    expected_tiles = sorted((udim, (tile["u"], tile["v"]), tuple(tile["resolution"])) for udim, tile in tiles.items())
     for info, records in ((before, before_tiles), (after, after_tiles)):
         if (info["raster_scope"] != target.raster_scope or info["raster_uid"] != target.owner_uid
                 or info["native_export_action"] != paint_layer_raster._ACTIONS[target.part]
                 or info["blank_tiles_inferred"] is not False
-                or sorted((r[0], r[1]) for r in records) != expected_tiles
-                or any((r[4], r[5]) != (resolution, resolution) for r in records)):
+                or sorted((r[0], r[1], (r[4], r[5])) for r in records) != expected_tiles):
             raise PainterError("history_raster_identity_mismatch", "The native raster does not identify this exact target, export action and complete native tile set.")
     if [r[:3] + r[4:] for r in before_tiles] != [r[:3] + r[4:] for r in after_tiles]:
-        raise PainterError("history_raster_identity_mismatch", "The native map names, tile order or dimensions changed during the owned stroke.")
+        raise PainterError("history_raster_identity_mismatch", "The native map names, tile order, sample precision or dimensions changed during the owned stroke.")
     native = history.OwnedStroke(ctx.document_id, stack, command, watch.index, stack.count(), target.owner_uid,
                                  "mask" if target.part == "mask" else native_channel, resolution,
                                  before["sha256"], after["sha256"], tree)
@@ -188,7 +189,6 @@ def begin(ctx, job, owned, action, complete, failure, *, allow_cancelling=False,
                 raise PainterError("history_pixels_mismatch", "The exact native layer/mask tile hashes did not return to the owned state.",
                                    {"expected_sha256": expected, "actual": info})
             native.state = "undone" if action == "undo" else "applied"
-            ctx.registry.evidence.add("painter_paint_raster_history")
             complete({"uid": owned.target.uid, "raster_uid": owned.target.owner_uid, "action": action,
                          "native_index": stack.index(), "native_action_triggered": True,
                          "raster_scope": info["raster_scope"], "before_action": state["current"], "raster": info,
@@ -319,7 +319,7 @@ def perform(ctx, args):
         history._action("UNDO" if action == "undo" else "REDO")
     except Exception as exc:
         raise PreconditionError(getattr(exc, "code", type(exc).__name__), str(exc), getattr(exc, "data", None)) from exc
-    job = ctx.jobs.create("paint_raster_history_" + action)
+    job = ctx.jobs.create("paint_raster_history_" + action, operation="painter_paint_raster_history")
     job.start()
     try:
         operation = begin(ctx, job, owned, action, job.succeed,

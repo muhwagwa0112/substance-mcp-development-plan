@@ -124,15 +124,22 @@ class UIService:
                 runtime_state="verified" if self._history and feature in self._history.verified else "not_exercised",
                 reason="Uses the observed native editMenu item and distinct expected before/after asset structure or parameter values. Asset lifecycle history is outside this witness scope.",
                 evidence=[":/qt/qml/Components/FileMenu.qml"])
+        import os as _os
+        from .ui_export import SUPPORTED_UI_EXPORT_OS
         formats = self.a.catalog.types(self.a.ctx, {}).get("MaterialExportFormat", [])
         result["usd_export"].update(native_formats=formats, implementation_state="guarded_qt_export_adapter",
+            route_kind="version_specific_qt_ui",
+            os_profile_supported=_os.name in SUPPORTED_UI_EXPORT_OS,
+            supported_os_profiles=sorted(SUPPORTED_UI_EXPORT_OS),
+            overwrite_supported=False,
+            overwrite_error_code="overwrite_not_supported",
             runtime_state="file_verified" if self._export and "file_export" in self._export.verified else "not_exercised",
             verified_formats=sorted(value.split(":", 1)[1] for value in self._export.verified
                                     if value.startswith("file_export:")) if self._export else [],
             verification_scope="current_bridge_session_only",
             operations=["sampler_ui_export_open", "sampler_ui_export_format", "sampler_ui_export_destination",
                         "sampler_ui_export_subfolder", "sampler_ui_export_settings", "sampler_ui_usd_export"],
-            reason="Installed ExportMaterialParameters.qml exposes USDA/USD/USDZ at indices 7/8/9; the native Python enum does not. The fixed UI adapter verifies highlighted option, standard Qt destination fields and an actual new USD output. Native UI controller callbacks and overwrite confirmation are not exposed.",
+            reason="Installed ExportMaterialParameters.qml exposes USDA/USD/USDZ at indices 7/8/9; the native Python enum does not. Preflight enforces a supported Windows OS writer-lock profile before clicking any control; non-Windows returns unsupported_ui_profile. Post-export inspects container signature, USDA/USDZ texture dependencies, colorspaces and UsdShade bindings. Native UI controller callbacks and overwrite confirmation remain unimplemented.",
             evidence=[":/qt/qml/Components/ExportMaterialParameters.qml", ":/qt/qml/Components/ExportPopup.qml"],
             material_semantics_verified=False)
         for feature in ("captis_capture", "captis_roi", "captis_focus", "captis_calibration"):

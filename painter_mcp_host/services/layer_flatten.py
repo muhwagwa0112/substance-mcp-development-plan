@@ -40,7 +40,7 @@ def flatten(ctx, args):
         raise PreconditionError("flatten_action_unavailable", "The observed native layer action refresh is unavailable.")
     watch = history.Watch("layer_flatten", group=False)
     try:
-        job = ctx.jobs.create("layer_flatten")
+        job = ctx.jobs.create("layer_flatten", operation="painter_layer_flatten")
     except Exception:
         watch.close()
         raise
@@ -116,7 +116,6 @@ def flatten(ctx, args):
                 raise PainterError("flatten_bitmap_sources_missing", "Native flattening returned no populated bitmap channels.")
             if "name" in args:
                 result.set_name(args["name"])
-            ctx.registry.evidence.add("painter_layer_flatten")
             job.succeed({**outcome(), "source_retained": True, "source_visible": False,
                          "flattened": layers._snapshot(ctx, result, True), "bitmaps": bitmaps,
                          "checks": {"existing_node_uids_and_sources_preserved": True,

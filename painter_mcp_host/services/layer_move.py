@@ -206,7 +206,8 @@ def _move(ctx, node_ref, destination_ref, position):
         return {"changed": False, "reason": "already_at_requested_position", "uid": uid, "parent_uid": parent}
     watch = history.Watch("layer_move_prepare", group=False)
     try:
-        job = ctx.jobs.create("layer_move_into_group" if position == "inside" else "layer_move_relative")
+        job = ctx.jobs.create("layer_move_into_group" if position == "inside" else "layer_move_relative",
+                              operation="painter_layer_move_into_group" if position == "inside" else "painter_layer_move_relative")
     except Exception:
         watch.close()
         raise
@@ -340,7 +341,6 @@ def _move(ctx, node_ref, destination_ref, position):
                                for key in before_properties if before_properties[key] != after_properties.get(key)]
                 raise PainterError("native_move_properties_changed", "An existing node's native settings changed.",
                                    {**evidence, "changed_settings": differences[:32]})
-            ctx.registry.evidence.add("painter_layer_move_into_group" if position == "inside" else "painter_layer_move_relative")
             job.succeed({**details(), "changed": True, "parent_uid": parent,
                          "child_uids": [n.uid() for n in group.sub_layers()] if position == "inside" else None,
                          "sibling_uids": current_roots if parent is None else after_tree[parent]["children"],

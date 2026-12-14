@@ -4,6 +4,38 @@ import math
 import re
 from .errors import PreconditionError
 
+SUPPORTED_SCHEMA_KEYWORDS = frozenset({
+    "const", "enum", "oneOf", "anyOf", "allOf", "type", "required",
+    "properties", "additionalProperties", "minProperties", "maxProperties",
+    "minItems", "maxItems", "uniqueItems", "items", "minLength", "maxLength",
+    "pattern", "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
+    # Non-validating annotation keywords permitted in published schemas:
+    "title", "description", "default",
+})
+
+
+def audit_schema_keywords(schema, path="schema"):
+    """Return list of unsupported JSON Schema keywords found anywhere in schema (R08)."""
+    unsupported = []
+    if isinstance(schema, bool):
+        return unsupported
+    if not isinstance(schema, dict):
+        return [f"{path}:non_dict_schema"]
+    for key, val in schema.items():
+        if key not in SUPPORTED_SCHEMA_KEYWORDS:
+            unsupported.append(f"{path}.{key}")
+        if key == "properties" and isinstance(val, dict):
+            for prop_name, prop_schema in val.items():
+                unsupported.extend(audit_schema_keywords(prop_schema, f"{path}.properties.{prop_name}"))
+        elif key == "additionalProperties" and isinstance(val, dict):
+            unsupported.extend(audit_schema_keywords(val, f"{path}.additionalProperties"))
+        elif key == "items" and isinstance(val, (dict, bool)):
+            unsupported.extend(audit_schema_keywords(val, f"{path}.items"))
+        elif key in ("oneOf", "anyOf", "allOf") and isinstance(val, list):
+            for idx, alt in enumerate(val):
+                unsupported.extend(audit_schema_keywords(alt, f"{path}.{key}[{idx}]"))
+    return unsupported
+
 
 def validate(schema, value, path="args"):
     if schema is True:

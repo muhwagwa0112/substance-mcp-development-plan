@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import subprocess
 
 from substance_mcp_common.errors import PreconditionError, HostError
@@ -17,10 +18,17 @@ class UI:
         self._sequence += 1
         native_values = [v.decode("utf-8", errors="replace") if isinstance(v, bytes) else v for v in values]
         self._events.append({"sequence": self._sequence, "event": name, "args": native_values})
-        if name in ("after_file_closed", "after_file_loaded") and len(values) > 1 and values[1] is True:
-            # Close/reopen may reuse an allocation; rotate identity even when
-            # it happens wholly between two bridge requests.
-            self._package_lifetimes.clear()
+        if name in ("after_file_closed", "after_file_loaded"):
+            # DS-08: Close/reopen may reuse a package UID/allocation; rotate package
+            # lifetimes and clear interop history on document lifecycle transitions.
+            if not values or len(values) <= 1 or values[1] is True:
+                self._package_lifetimes.clear()
+                if hasattr(self, "_sent"):
+                    self._sent.clear()
+                if hasattr(self, "_sent_index"):
+                    self._sent_index.clear()
+        if hasattr(self, "invalidate_fingerprint"):
+            self.invalidate_fingerprint(all_entries=True)
         if self.ctx is not None:
             self.ctx.bump()
             self.ctx._fingerprint = None
@@ -263,44 +271,159 @@ class UI:
                 "camera_environment_preserved_by_adapter": "capture_only; adapter did not modify controls",
                 "sdf_visual_result_verified": False}
 
-    def cli_paths(self):
-        if hasattr(self, "_cli_paths"):
-            return self._cli_paths
+    def cli_paths(self, *, refresh: bool = False):
+        if not refresh and hasattr(self, "_cli_paths"):
+            # Verify previously cached paths still exist; refresh if a binary disappeared.
+            if all(p is None or Path(p).is_file() for p in self._cli_paths.values()):
+                return self._cli_paths
         root = Path(self.app.getPath(sdk("sdapplication", "SDApplicationPath").InstallationDir))
         result = {}
+        suffix = ".exe" if Path(str(root)).drive or str(root).startswith("\\\\") else ""
         for name in ("sbscooker", "sbsrender", "sbsupdater", "substance3d_baker"):
-            candidates = [root / (name + ".exe"), root / "plugins" / "substance" / (name + ".exe")]
+            exe_name = name + (suffix or ".exe")
+            candidates = [root / exe_name, root / "plugins" / "substance" / exe_name, root / name]
             if not any(p.is_file() for p in candidates):
-                candidates.extend(root.rglob(name + ".exe"))
+                candidates.extend(root.rglob(exe_name))
             found = next((p for p in candidates if p.is_file()), None)
             result[name] = str(found) if found is not None else None
         self._cli_paths = result
         return result
 
+    def cli_binary_fingerprint(self, name: str) -> dict | None:
+        """Compute live binary fingerprint (path, size, mtime_ns) for DS-09 cache invalidation."""
+        path = self.cli_paths().get(name)
+        if path is None:
+            return None
+        p = Path(path)
+        if not p.is_file():
+            path = self.cli_paths(refresh=True).get(name)
+            if path is None:
+                return None
+            p = Path(path)
+            if not p.is_file():
+                return None
+        st = p.stat()
+        return {"path": str(p.resolve()), "size": st.st_size, "mtime_ns": st.st_mtime_ns}
+
+    def _cached_cli_probe(self, name: str) -> dict | None:
+        fp = self.cli_binary_fingerprint(name)
+        if fp is None:
+            self._cli.pop(name, None)
+            return None
+        entry = self._cli.get(name)
+        if not isinstance(entry, dict):
+            return None
+        cached_fp = entry.get("fingerprint")
+        if (
+            not isinstance(cached_fp, dict)
+            or cached_fp.get("path") != fp["path"]
+            or cached_fp.get("size") != fp["size"]
+            or cached_fp.get("mtime_ns") != fp["mtime_ns"]
+        ):
+            # Executable path, size, or mtime changed -> invalidate stale cache immediately (DS-09).
+            self._cli.pop(name, None)
+            return None
+        return entry
+
     def cli_capabilities(self):
-        return {"binaries": {name: {"path": path, "present": path is not None,
-                    "probe": self._cli.get(name), "execution_state": "typed_cancellable_QProcess_jobs",
-                    "operations": {"sbscooker": ["cli_cook"], "sbsrender": ["cli_render", "cli_info"],
-                        "sbsupdater": ["cli_update"], "substance3d_baker": ["cli_bake", "cli_info", "cli_baker_plan_update", "cli_baker_run"]}[name]}
-                    for name, path in self.cli_paths().items()},
-                "native_graph_independent": True, "sat_license_verified": False,
-                "job_lifetime": "current_bridge_document_epoch; changing_user_packages_invalidates_owned_subprocesses"}
+        return {
+            "binaries": {
+                name: {
+                    "path": path,
+                    "present": path is not None,
+                    "fingerprint": self.cli_binary_fingerprint(name),
+                    "probe": self._cached_cli_probe(name),
+                    "execution_state": "typed_cancellable_QProcess_jobs",
+                    "operations": {
+                        "sbscooker": ["cli_cook"],
+                        "sbsrender": ["cli_render", "cli_info"],
+                        "sbsupdater": ["cli_update"],
+                        "substance3d_baker": ["cli_bake", "cli_info", "cli_baker_plan_update", "cli_baker_run"],
+                    }[name],
+                }
+                for name, path in self.cli_paths().items()
+            },
+            "native_graph_independent": True,
+            "sat_license_verified": False,
+            "job_lifetime": "current_bridge_document_epoch; changing_user_packages_invalidates_owned_subprocesses",
+        }
 
     def op_cli_capabilities(self, args):
         return self.cli_capabilities()
 
     def op_cli_probe(self, args):
         name = args["binary"]
-        path = self.cli_paths().get(name)
-        if path is None:
+        fp = self.cli_binary_fingerprint(name)
+        if fp is None:
             raise PreconditionError("cli_unavailable", "This Designer installation does not contain the requested binary.")
-        if name in self._cli:
-            return self._cli[name]
-        completed = subprocess.run([path, "--help"], shell=False, stdin=subprocess.DEVNULL, capture_output=True,
-                                   text=True, encoding="utf-8", errors="replace", timeout=15,
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        result = {"argv": [path, "--help"], "exit_code": completed.returncode,
-                  "stdout": completed.stdout[:131072], "stderr": completed.stderr[:32768],
-                  "help_available": completed.returncode == 0, "license_or_render_verified": False}
+        path = fp["path"]
+        cached = self._cached_cli_probe(name)
+        if cached is not None:
+            return cached
+
+        help_argv = ["render", "--help"] if name == "sbsrender" else ["--help"]
+        if args.get("async_probe"):
+            # DS-09: Non-blocking async probe path using cancellable QProcess job.
+            def _probe_completed(stdout_text="", stderr_text="", exit_code=0):
+                combined = (stdout_text or "") + "\n" + (stderr_text or "")
+                flags = sorted(set(re.findall(r"--[a-zA-Z0-9][a-zA-Z0-9_-]*", combined)))
+                probe_res = {
+                    "argv": [path] + help_argv,
+                    "exit_code": exit_code,
+                    "stdout": (stdout_text or "")[:131072],
+                    "stderr": (stderr_text or "")[:32768],
+                    "supported_flags": flags,
+                    "fingerprint": {**fp, "version": None},
+                    "version": None,
+                    "help_available": exit_code == 0,
+                    "license_or_render_verified": False,
+                }
+                self._cli[name] = probe_res
+                return {"probe": probe_res}
+            return self.queue_cli(name, help_argv, {"timeout_seconds": 15}, completed=_probe_completed)
+
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        version_text = None
+        try:
+            ver = subprocess.run(
+                [path, "--version"],
+                shell=False,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=15,
+                creationflags=creationflags,
+            )
+            version_text = ((ver.stdout or "") + "\n" + (ver.stderr or "")).strip() or None
+        except (subprocess.TimeoutExpired, OSError):
+            version_text = None
+
+        completed = subprocess.run(
+            [path] + help_argv,
+            shell=False,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            creationflags=creationflags,
+        )
+        combined = (completed.stdout or "") + "\n" + (completed.stderr or "")
+        flags = sorted(set(re.findall(r"--[a-zA-Z0-9][a-zA-Z0-9_-]*", combined)))
+        fp_with_version = {**fp, "version": version_text}
+        result = {
+            "argv": [path] + help_argv,
+            "exit_code": completed.returncode,
+            "stdout": completed.stdout[:131072],
+            "stderr": completed.stderr[:32768],
+            "version": version_text,
+            "supported_flags": flags,
+            "fingerprint": fp_with_version,
+            "help_available": completed.returncode == 0,
+            "license_or_render_verified": False,
+        }
         self._cli[name] = result
         return result

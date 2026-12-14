@@ -12,7 +12,7 @@ from PySide6.QtCore import QObject, Signal, Slot, Qt, QCoreApplication, QThread
 from . import PROTOCOL_VERSION
 from .runtime import Context, Registry
 from .session import session_dir, private_directory, process_start_time
-from .wire import send, receive
+from .wire import FrameTooLargeError, receive, send, shrink_oversized_response
 
 
 class Dispatcher(QObject):
@@ -49,6 +49,15 @@ class Server(socketserver.ThreadingTCPServer):
     request_queue_size = 16
 
 
+def _safe_send(sock, payload):
+    """Send payload or gracefully degrade oversized frames into a recoverable receipt (R04)."""
+    try:
+        send(sock, payload)
+    except FrameTooLargeError as exc:
+        receipt = shrink_oversized_response(payload, exc.total_bytes, exc.max_bytes)
+        send(sock, receipt)
+
+
 class Handler(socketserver.BaseRequestHandler):
     def handle(self):
         bridge = self.server.bridge
@@ -56,11 +65,12 @@ class Handler(socketserver.BaseRequestHandler):
         try:
             request = receive(self.request)
             if not isinstance(request, dict) or not hmac.compare_digest(str(request.pop("token", "")), bridge.token):
-                send(self.request, {"status": "error", "error": {"code": "unauthorized", "message": "Invalid session token."}})
+                _safe_send(self.request, {"status": "error", "changes_applied": False,
+                                          "error": {"code": "unauthorized", "message": "Invalid session token."}})
                 return
             if request.get("protocol_version") != PROTOCOL_VERSION or request.get("session_id") != bridge.session_id:
-                send(self.request, {"request_id": request.get("request_id"), "status": "error", "changes_applied": False,
-                                    "error": {"code": "session_mismatch", "message": "Rediscover the intended host session."}})
+                _safe_send(self.request, {"request_id": request.get("request_id"), "status": "error", "changes_applied": False,
+                                          "error": {"code": "session_mismatch", "message": "Rediscover the intended host session."}})
                 return
             if (not isinstance(request.get("request_id"), str) or not 0 < len(request["request_id"]) <= 128
                     or not isinstance(request.get("operation"), str) or not isinstance(request.get("args", {}), dict)):
@@ -72,14 +82,14 @@ class Handler(socketserver.BaseRequestHandler):
             pending = {"request": request, "ready": threading.Event(), "lock": threading.Lock(), "started": False, "expired": False}
             bridge.dispatcher.requested.emit(pending)
             if pending["ready"].wait(max(0, request["deadline"] - time.time())):
-                send(self.request, pending["response"])
+                _safe_send(self.request, pending["response"])
             else:
                 with pending["lock"]:
                     pending["expired"] = not pending["started"]
                     started = pending["started"]
-                send(self.request, {"request_id": request["request_id"], "status": "outcome_unknown" if started else "error",
-                                    "changes_applied": "unknown" if started else False,
-                                    "error": {"code": "host_deadline", "message": "Read the request result before attempting another write."}})
+                _safe_send(self.request, {"request_id": request["request_id"], "status": "outcome_unknown" if started else "error",
+                                          "changes_applied": "unknown" if started else False,
+                                          "error": {"code": "host_deadline", "message": "Read the request result before attempting another write."}})
         except (OSError, EOFError, ValueError, TypeError):
             return
 
@@ -123,7 +133,8 @@ class HostBridge:
         self.path = root / (str(os.getpid()) + "-" + self.session_id + ".json")
         payload = {"protocol_version": PROTOCOL_VERSION, "product": self.product, "session_id": self.session_id,
                    "pid": os.getpid(), "started": time.time(), "process_started": process_start_time(),
-                   "host": "127.0.0.1", "port": self.server.server_address[1], "token": self.token}
+                   "host": "127.0.0.1", "port": self.server.server_address[1], "token": self.token,
+                   "build_info": self.registry.build_info()}
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload), encoding="utf-8")
         if os.name != "nt":

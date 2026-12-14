@@ -159,6 +159,13 @@ class TilingUIService:
             transition = dirty_before is False and dirty is True
             if transition:
                 self.verified = True
+            evidence_layers = {
+                "settings_readback_verified": True,
+                "native_ui_commit_verified": transition,
+                "pointer_event_delivered": True,
+                "render_pixel_parity_verified": False,
+                "save_reopen_verified": False,
+            }
             return {"verified": transition, "terminal_unverified": dirty_before is True,
                     "native_commit_verified": transition, "dirty_before": dirty_before,
                     "dirty_after": dirty, "dirty_transition_observed": transition,
@@ -166,7 +173,9 @@ class TilingUIService:
                               "already_dirty_cannot_prove_new_native_commit" if dirty_before else
                               "native_commit_not_yet_confirmed",
                     "parameters_unchanged": True, "settings": state["settings"],
-                    "association": association, "saved_verified": False,
+                    "association": association, "evidence_layers": evidence_layers,
+                    **evidence_layers,
+                    "saved_verified": False,
                     "saved_result_verified": False, "rendered_result_verified": False,
                     "automatic_retry": False, "rollback_performed": False}
 

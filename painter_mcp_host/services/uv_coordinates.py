@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QAbstractItemView, QScrollArea, QWidget
 from substance_painter import application, display, js
 
 from ..errors import PainterError, PreconditionError
+from ..host_versions import require_supported
 
 
 _VIEW_CLASS = "Alg::PaintViewer"
@@ -179,7 +180,8 @@ def _image_data(viewport):
 def frame_action(viewport):
     actions = [action for action in viewport.actions()
                if action.objectName() == "SHOW_ENTIRE_MESH" and action.shortcut().toString() == "F"]
-    if (application.version() != "12.1.5" or viewport.objectName() != "TextureViewer"
+    require_supported(application.version(), "painter_uv_frame", current_os=os.name)
+    if (viewport.objectName() != "TextureViewer"
             or viewport.metaObject().className() != _VIEW_CLASS or len(actions) != 1
             or not actions[0].isEnabled()):
         raise PreconditionError("uv_frame_action_unavailable", "Expected Painter 12.1.5 TextureViewer's enabled SHOW_ENTIRE_MESH/F action.")
@@ -391,7 +393,7 @@ def frame(ctx, args, viewport):
     require_fit_profile(viewport)
     watch = history.Watch("uv_frame", group=False)
     try:
-        job = ctx.jobs.create("uv_frame")
+        job = ctx.jobs.create("uv_frame", operation="painter_uv_frame")
     except Exception:
         watch.close()
         raise

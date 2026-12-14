@@ -5,6 +5,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QWidget, QToolButton, QLineEdit
 from substance_painter import application, ui as painter_ui
 from ..errors import PainterError
+from ..host_versions import require_supported
 from . import ui
 
 PROFILES = {"paint": ("Paint", "Paint", "1"), "eraser": ("Eraser", "Eraser", "2"),
@@ -19,8 +20,7 @@ POLYGON_MODES = {"triangle": "triangle", "polygon": "polygon", "mesh": "element"
 
 
 def _version():
-    if application.version() != "12.1.5":
-        raise PainterError("ui_version_unprobed", "The paint UI profile is established only for Painter 12.1.5.")
+    require_supported(application.version(), "painter_paint_settings")
 
 
 def action(tool):

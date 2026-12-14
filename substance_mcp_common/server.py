@@ -1,24 +1,38 @@
 import asyncio
 import json
 import os
+from .build_info import package_build_info, verify_runtime_pair
 from .client import BridgeClient
-from .protocol import core_tools, RESULT_SCHEMA
-from .exchange_tools import tools as exchange_tools, call as exchange_call, add_capabilities
-from .graphics_capture import tools as capture_tools, call as capture_call, add_capabilities as capture_capabilities
+from .exchange_tools import add_capabilities, call as exchange_call, tools as exchange_tools
+from .graphics_capture import add_capabilities as capture_capabilities, call as capture_call, tools as capture_tools
+from .protocol import RESULT_SCHEMA, core_tools
+from .validation import audit_schema_keywords
+
+
+def build_catalog(product, tools):
+    """Build deterministic tool catalog verifying uniqueness and supported schema keywords (R08)."""
+    catalog = {}
+    for descriptor in core_tools(product) + list(tools) + exchange_tools(product) + capture_tools(product):
+        name = descriptor["name"]
+        if name in catalog:
+            raise ValueError("Duplicate MCP operation: " + name)
+        unsupported = audit_schema_keywords(descriptor.get("inputSchema", {}))
+        if unsupported:
+            raise ValueError(f"Unsupported schema keywords in {name}: {unsupported}")
+        catalog[name] = descriptor
+    return catalog
 
 
 async def run_server(product, tools):
     from mcp.server import Server
     from mcp.server.stdio import stdio_server
-    from mcp.types import Tool, TextContent, CallToolResult, ToolAnnotations
+    from mcp.types import CallToolResult, TextContent, Tool, ToolAnnotations
     server = Server("substance-" + product + "-mcp-next")
     client = BridgeClient(product, os.environ.get(product.upper() + "_MCP_SESSION"))
-    catalog = {}
+    catalog = build_catalog(product, tools)
+    host_descriptors = [d for d in core_tools(product) + list(tools)]
+    external_build = package_build_info(product, descriptors=host_descriptors)
     external_evidence = set()
-    for descriptor in core_tools(product) + list(tools) + exchange_tools(product) + capture_tools(product):
-        if descriptor["name"] in catalog:
-            raise ValueError("Duplicate MCP operation: " + descriptor["name"])
-        catalog[descriptor["name"]] = descriptor
 
     @server.list_tools()
     async def list_tools():
@@ -44,6 +58,9 @@ async def run_server(product, tools):
             if name == product + "_capabilities":
                 result = add_capabilities(product, result, external_evidence)
                 result = capture_capabilities(product, result, external_evidence)
+                if result.get("status") == "success" and isinstance(result.get("data"), dict):
+                    host_build = result["data"].get("build_info")
+                    result["data"]["runtime_pair"] = verify_runtime_pair(external_build, host_build)
         return CallToolResult(content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False, allow_nan=False))],
                               structuredContent=result, isError=result.get("status") not in {"success", "accepted"})
 

@@ -16,7 +16,7 @@ from . import paint_layer_raster, paint_resources, paint_targets, uv_affine, uv_
 
 
 def calibrate(ctx, args, viewport):
-    uv_affine.require_platform()
+    uv_affine.require_platform("painter_uv_mask_calibrate")
     original = paint_targets.from_args(ctx, {"node": args["node"], "target": "mask"})
     if not original.matches():
         raise PreconditionError("uv_mask_selection_required", "Select the exact requested native Mask/Mask Paint effect before calibration.")
@@ -32,7 +32,7 @@ def calibrate(ctx, args, viewport):
     uv_affine.screen_points(points, viewport)
     uv_coordinates.require_unoccluded(viewport)
     stack = original.stack
-    native_tiles = paint_layer_raster.prerequisites(original, uv_affine.RESOLUTION)
+    native_tiles = paint_layer_raster.prerequisites(original, uv_affine.RESOLUTION, require_uniform_resolution=True)
     tiles = [[t["u"], t["v"]] for t in sorted(native_tiles.values(), key=lambda t: (t["u"], t["v"]))]
     selected_tools = [key for key, value in paint_controls.tools().items() if value.get("selected")]
     if len(selected_tools) != 1 or selected_tools[0].startswith("path_"):
@@ -59,7 +59,7 @@ def calibrate(ctx, args, viewport):
         watch.close()
         raise
     try:
-        job = ctx.jobs.create("uv_mask_affine_calibration")
+        job = ctx.jobs.create("uv_mask_affine_calibration", operation="painter_uv_mask_calibrate")
     except Exception:
         watch.close()
         lifetime.close()
@@ -477,7 +477,6 @@ def calibrate(ctx, args, viewport):
                 close()
                 restoration["cleanup_complete"] = True
                 mapping = uv_affine.approve_mask(ctx, viewport, stack, mesh["sha256"], state["mapping"], restoration, original)
-                ctx.registry.evidence.add("painter_uv_mask_calibrate")
                 job.succeed({**details(), "mapping": mapping, "restoration": restoration, "coordinate_mapping_authorized": True})
         except Exception as exc:
             failed(exc)

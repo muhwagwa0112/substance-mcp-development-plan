@@ -5,11 +5,11 @@ import shiboken6
 from substance_painter import application, ui
 
 from ..errors import PreconditionError, PainterError
+from ..host_versions import require_supported
 
 
 def viewport(root, kind):
-    if application.version() != "12.1.5":
-        raise PreconditionError("viewport_profile_unprobed", "This named viewport profile was observed in Painter 12.1.5.")
+    require_supported(application.version(), "painter_viewport_display_status")
     name = {"2d": "TextureViewer", "3d": "Viewer3D"}[kind]
     matches = [w for w in root.findChildren(QWidget) if shiboken6.isValid(w)
                and w.objectName() == name and w.metaObject().className() == "Alg::PaintViewer"]
@@ -66,7 +66,7 @@ def set_display(ctx, root, args):
         raise PreconditionError("display_choice_changed", "Use the exact enabled index/text returned by viewport_display_status.")
     if before["current_index"] == index:
         return {"changed": False, "before": before, "after": before}
-    job = ctx.jobs.create("viewport_display_set")
+    job = ctx.jobs.create("viewport_display_set", operation="painter_viewport_display_set")
     document = ctx.document_id
     job.start()
 

@@ -175,10 +175,19 @@ class CloneBrushUIService:
                 "coordinates": "normalized_flat_mask_extent", **self.scope()}
 
     @staticmethod
-    def scope():
+    def scope(*, settings_readback=True, pointer_delivered=False):
+        evidence_layers = {
+            "settings_readback_verified": bool(settings_readback),
+            "native_ui_commit_verified": False,
+            "pointer_event_delivered": bool(pointer_delivered),
+            "render_pixel_parity_verified": False,
+            "save_reopen_verified": False,
+        }
         return {"feature_result_verified": False, "mask_pixels_verified": False,
                 "rendering_visibility_verified": False, "rendered_result_verified": False,
                 "output_bindings_verified": False,
+                "evidence_layers": evidence_layers,
+                **evidence_layers,
                 "saved_result_verified": False, "automatic_retry": False, "rollback_performed": False}
 
     def stroke(self, ctx, args):
@@ -254,8 +263,10 @@ class CloneBrushUIService:
         job.start()
 
         def details():
-            return {**self.scope(), "verification_scope": "Qt_pointer_event_delivery_only",
-                    "input_delivered": state["released"] and state["moves"] == 12,
+            delivered = bool(state["released"] and state["moves"] == 12)
+            return {**self.scope(settings_readback=True, pointer_delivered=delivered),
+                    "verification_scope": "Qt_pointer_event_delivery_only",
+                    "input_delivered": delivered,
                     "press_attempted": state["attempted"], "move_events_delivered": state["moves"],
                     "release_delivered": state["released"], "release_error": state["release_error"],
                     "start": args["start"], "end": args["end"],

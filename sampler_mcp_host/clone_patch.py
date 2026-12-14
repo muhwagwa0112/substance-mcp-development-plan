@@ -71,8 +71,17 @@ class ClonePatchService:
 
     @staticmethod
     def result(settings):
+        evidence_layers = {
+            "settings_readback_verified": True,
+            "native_ui_commit_verified": False,
+            "pointer_event_delivered": False,
+            "render_pixel_parity_verified": False,
+            "save_reopen_verified": False,
+        }
         return {"settings": settings, "coordinates": "normalized_input_image",
                 "rotation_unit": "native_turns", "verification_scope": "native_parameter_readback",
+                "evidence_layers": evidence_layers,
+                **evidence_layers,
                 "native_commit_required": None, "save_reopen_required": True,
                 "brush_strokes_performed": False,
                 "mask_pixels_verified": False, "rendered_result_verified": False,

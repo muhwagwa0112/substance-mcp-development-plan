@@ -4,10 +4,24 @@ from .native import enum_name
 
 
 class LayerMoveUIService:
+    SUPPORTED_VERSIONS = ("6.0.4", "6.0.4.0")
+
     def __init__(self, adapter):
         self.a = adapter
         self.verified = False
         self.pending = {}
+
+    @classmethod
+    def require_supported_version(cls):
+        from PySide6.QtCore import QCoreApplication
+        app = QCoreApplication.instance()
+        version = app.applicationVersion() if app else None
+        if version not in cls.SUPPORTED_VERSIONS:
+            raise PreconditionError(
+                "layer_move_ui_version_unprobed",
+                "The LayerBase moveStage Qt UI route is verified only for Sampler 6.0.4; refusing unprobed host version before signal dispatch.",
+                {"host_version": version, "supported_versions": list(cls.SUPPORTED_VERSIONS), "route_kind": "version_specific_qt_ui"},
+            )
 
     @staticmethod
     def reject(message):
@@ -131,6 +145,7 @@ class LayerMoveUIService:
 
     def move(self, ctx, args):
         from PySide6.QtCore import QMetaObject, QTimer, Qt, Q_ARG
+        self.require_supported_version()
         required = {"source_layer", "anchor_layer", "source_control", "target_control", "relation"}
         if (not required <= set(args) or set(args) - required - {"expected_revision"}
                 or args["relation"] not in ("above", "below")):
@@ -286,5 +301,6 @@ class LayerMoveUIService:
         self.verified = True
         self.pending.pop(args["job_id"], None)
         return {"feature_result_verified": True, "feature": "layer_move", "job_id": args["job_id"],
+                "route_kind": "version_specific_qt_ui",
                 "verification_scope": "reopened_native_structure_parameters_channels_presets_and_blend_mode",
                 "structure": current, "rendered_equality_verified": False, "move_replayed": False}

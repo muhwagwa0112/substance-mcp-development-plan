@@ -4,7 +4,7 @@ import dataclasses
 import time
 from substance_painter import application, event, project, textureset, layerstack
 from . import codec
-from .errors import PainterError
+from .errors import PainterError, PreconditionError
 from .jobs import Jobs
 
 
@@ -50,12 +50,12 @@ class References:
 
     def resolve(self, ref, kind=None, refresh=False):
         if not isinstance(ref, dict) or ref.get("session") != self.context.session_id or ref.get("document") != self.context.document_id:
-            raise PainterError("stale_reference", "Reference belongs to another document/session.")
+            raise PreconditionError("stale_reference", "Reference belongs to another document/session.")
         record = self.objects.get(ref.get("handle"))
         if record is None or (kind is not None and record[0] != kind) or ref.get("kind") != record[0]:
-            raise PainterError("invalid_reference", "Unknown reference or wrong object kind.")
+            raise PreconditionError("invalid_reference", "Unknown reference or wrong object kind.")
         if not refresh and self.context.writing and ref.get("revision") != self.context.write_revision:
-            raise PainterError("revision_conflict", "Refresh the target after a document change.")
+            raise PreconditionError("revision_conflict", "Refresh the target after a document change.")
         return record[1]
 
     def remove(self, ref):
@@ -75,7 +75,9 @@ class Context:
         self.revision = 0
         self.writing = False
         self.write_revision = None
+        self.current_operation = None
         self.reload_pending = False
+        self.resync_required = False
         self.cleanup_errors = []
         self.runtime_cleanup = []
         self.events = Events()
@@ -145,6 +147,8 @@ class Context:
             if self._fingerprint is not None and fingerprint != self._fingerprint:
                 self.bump()
             self._fingerprint = fingerprint
+            if not self.jobs.active():
+                self.resync_required = False
 
     def bump(self):
         self.revision += 1
@@ -176,4 +180,5 @@ class Context:
                 "name": project.name() if editable else None,
                 "path": project.file_path() if editable else None,
                 "dirty": project.needs_saving() if editable else None,
+                "resync_required": self.resync_required,
                 "jobs": [j.snapshot() for j in self.jobs.active()]}

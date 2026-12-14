@@ -5,3 +5,4 @@ dist/
 .runtime/
 samples/output/
 .autosave/
+.pytest_cache/

@@ -18,6 +18,13 @@ from substance_painter import exception, layerstack, project, textureset, ui as 
 
 from ..errors import PainterError, PreconditionError
 from . import layer_export, output, paint_raster, paint_targets, ui, uv_coordinates
+from .paint_quality import StrokeQualityContract, evaluate_stroke_quality
+from .paint_raster import (
+    DEFAULT_RASTER_MEMORY_BUDGET_BYTES,
+    RasterTileSpec,
+    SAMPLE_TYPE_BYTES,
+    preflight_raster_memory_budget,
+)
 
 
 _ACTIONS = {"content": "채널을 파일로 내보내기", "mask": "파일로 마스크 내보내기"}
@@ -165,15 +172,47 @@ class _InputWatch(QObject):
             self.deleteLater()
 
 
-def prerequisites(target, resolution, native_channel=None):
+def build_tile_specs(tiles, *, sample_type="uint8", channels=4, color_role="unknown",
+                     alpha="straight", native_channel=None) -> list[RasterTileSpec]:
+    """Convert native tile snapshot dict into per-tile RasterTileSpec objects (P01)."""
+    specs = []
+    for udim, tile in sorted(tiles.items(), key=lambda kv: (kv[1]["u"], kv[1]["v"])):
+        w, h = int(tile["resolution"][0]), int(tile["resolution"][1])
+        specs.append(RasterTileSpec(
+            tile_id=udim if udim is not None else "default",
+            width=w, height=h, sample_type=sample_type, channels=channels,
+            color_role=color_role, alpha=alpha,
+            uv_tile=(tile["u"], tile["v"]),
+            native_channel_name=native_channel,
+        ))
+    return specs
+
+
+def prerequisites(target, resolution=None, native_channel=None, *,
+                  require_uniform_resolution=False, sample_type="uint8", channels=4,
+                  budget_bytes=DEFAULT_RASTER_MEMORY_BUDGET_BYTES, capabilities=None):
     owner = target.owner()
     tiles = layer_export._tile_snapshot(owner)
     if not owner.get_stack().material().has_uv_tiles():
         raise PreconditionError("paint_layer_export_udim_required", "This evidence route requires a UV-tile project.")
-    if (resolution <= 0 or resolution & (resolution - 1)
-            or any(tile["resolution"] != [resolution, resolution] for tile in tiles.values())
-            or resolution * resolution * len(tiles) > 16_777_216):
-        raise PreconditionError("paint_layer_export_resolution_required", "Native layer export uses actual tile resolutions. Every tile must match evidence_resolution, with at most 16 million total texels.", {"native_tiles": tiles})
+    for tile in tiles.values():
+        w, h = tile["resolution"]
+        if w <= 0 or w & (w - 1) or h <= 0 or h & (h - 1):
+            raise PreconditionError("paint_layer_export_resolution_required",
+                                    "Native layer export requires power-of-two tile dimensions.", {"native_tiles": tiles})
+    if require_uniform_resolution and resolution is not None:
+        if (resolution <= 0 or resolution & (resolution - 1)
+                or any(tile["resolution"] != [resolution, resolution] for tile in tiles.values())):
+            raise PreconditionError("paint_layer_export_resolution_required",
+                                    "This fixed calibration route requires every native tile to match the requested uniform resolution.",
+                                    {"native_tiles": tiles, "expected_resolution": resolution})
+    specs = build_tile_specs(
+        tiles, sample_type=sample_type, channels=channels,
+        color_role="mask" if target.part == "mask" else "unknown",
+        alpha="none" if channels == 1 else "straight",
+        native_channel=native_channel,
+    )
+    preflight_raster_memory_budget(specs, budget_bytes=budget_bytes, capabilities=capabilities)
     if target.part == "content" and (not isinstance(native_channel, str) or not native_channel.strip()):
         raise PreconditionError("paint_native_channel_required", "Provide an exact native_channel_name observed in painter_layer_export; SDK channel aliases are not inferred.")
     if target.part == "mask" and native_channel is not None:
@@ -184,19 +223,24 @@ def prerequisites(target, resolution, native_channel=None):
 
 
 def map_identity(info):
-    """Identity of an observed native map, excluding its pixel/file hashes."""
+    """Identity of an observed native map, excluding its pixel/file hashes (P01/P02)."""
     return (info["raster_uid"], info["raster_scope"], info["native_export_action"],
-            info["encoding"], info["width"], info["height"],
+            info.get("encoding"),
             tuple((tile["udim"], tuple(tile["uv_tile"]), tile["native_channel_name"],
-                   tile["width"], tile["height"]) for tile in info["tiles"]))
+                   tile["width"], tile["height"],
+                   tile.get("sample_type", "uint8"), tile.get("channels", 4),
+                   tile.get("alpha", "straight")) for tile in info["tiles"]))
 
 
 def require_same_maps(before_pixels, before, after_pixels, after):
     if map_identity(before) != map_identity(after):
-        raise PainterError("paint_layer_export_map_changed", "Native raster UID, scope, action, map name, tile order, encoding or dimensions changed between the stroke's exports.")
-    expected = sum(tile["width"] * tile["height"] * 4 for tile in before["tiles"])
+        raise PainterError("paint_layer_export_map_changed", "Native raster UID, scope, action, map name, tile order, encoding, sample_type or dimensions changed between the stroke's exports.")
+    expected = sum(
+        tile["width"] * tile["height"] * tile.get("channels", 4) * SAMPLE_TYPE_BYTES.get(tile.get("sample_type", "uint8"), 1)
+        for tile in before["tiles"]
+    )
     if expected == 0 or len(before_pixels) != expected or len(after_pixels) != expected:
-        raise PainterError("paint_layer_export_pixel_size_mismatch", "Both decoded native rasters must contain exactly the same complete RGBA tile buffers before pixel differences can be counted.")
+        raise PainterError("paint_layer_export_pixel_size_mismatch", "Both decoded native rasters must contain exactly the same complete canonical tile buffers before pixel differences can be counted.")
 
 
 class Capture:
@@ -444,16 +488,26 @@ class Capture:
                                {"native_channel_name": self.native_channel, "actual_maps": [{"channel": r["native_channel_name"], "udim": r["udim"], "format": r["format"]} for r in records]})
         pixels, tiles = [], []
         for record in sorted(chosen, key=lambda r: (r["uv_tile"][0], r["uv_tile"][1])):
-            raw, info = paint_raster._decode(record["source"], self.resolution)
+            native_res = self.tiles[record["udim"]]["resolution"]
+            raw, tile_info = paint_raster._decode(record["source"], tuple(native_res))
             pixels.append(raw)
             tiles.append({"udim": record["udim"], "uv_tile": record["uv_tile"],
-                          "native_channel_name": record["native_channel_name"], **info})
-        identity = [{k: tile[k] for k in ("udim", "uv_tile", "native_channel_name", "sha256", "width", "height")} for tile in tiles]
+                          "native_channel_name": record["native_channel_name"], **tile_info})
+        identity = [{k: tile[k] for k in ("udim", "uv_tile", "native_channel_name", "sha256",
+                                          "width", "height", "sample_type", "channels", "alpha")}
+                    for tile in tiles]
         scope = ("composed_layer_" if self.target.effect else "layer_") + ("mask" if self.target.part == "mask" else "channel")
+        first = tiles[0]
+        uniform_dims = len({(t["width"], t["height"]) for t in tiles}) == 1
         info = {"sha256": hashlib.sha256(json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
-                "width": self.resolution, "height": self.resolution, "tiles": tiles, "raster_scope": scope,
+                "width": first["width"] if uniform_dims else None,
+                "height": first["height"] if uniform_dims else None,
+                "mixed_tile_resolutions": not uniform_dims,
+                "tiles": tiles, "raster_scope": scope,
                 "raster_uid": self.uid, "native_export_action": _ACTIONS[self.target.part],
-                "encoding": "decoded_RGBA8888_Premultiplied", "file_bytes": sum(t["file_bytes"] for t in tiles),
+                "encoding": first["encoding"], "sample_type": first["sample_type"],
+                "channels": first["channels"], "alpha": first["alpha"],
+                "file_bytes": sum(t["file_bytes"] for t in tiles),
                 "channel_identifier_correlated": self.target.part == "mask", "blank_tiles_inferred": False}
         # Keep decoded outputs at the existing paint/history publication paths.
         for record in chosen:
@@ -606,7 +660,7 @@ def snapshot(ctx, args):
         raise PreconditionError("file_exists", "Generated paths must name files; existing files require explicit overwrite.")
     private = tempfile.TemporaryDirectory(prefix="painter-mcp-native-raster-")
     try:
-        job = ctx.jobs.create("paint_layer_raster")
+        job = ctx.jobs.create("paint_layer_raster", operation="painter_paint_raster")
     except Exception:
         private.cleanup()
         raise
@@ -661,7 +715,6 @@ def snapshot(ctx, args):
                     if layer_export._sha256(destination, size) != digest:
                         raise PainterError("paint_layer_export_copy_mismatch", "Published PNG differs from its native raster.")
                     state["files"].append(output._file(destination))
-            ctx.registry.evidence.add("painter_paint_raster")
             job.succeed({"uid": target.uid, "raster_uid": target.owner_uid, "target": target.part,
                          "raster_scope": info["raster_scope"], "raster": info, "files": state["files"],
                          "stroke_input_events_sent": 0, "selection_restored": target.matches(),

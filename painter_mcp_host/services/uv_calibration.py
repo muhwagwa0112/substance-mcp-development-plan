@@ -53,7 +53,7 @@ def calibrate(ctx, args, viewport):
         watch.close()
         raise
     try:
-        job = ctx.jobs.create("uv_affine_calibration")
+        job = ctx.jobs.create("uv_affine_calibration", operation="painter_uv_calibrate")
     except Exception:
         watch.close()
         lifetime.close()
@@ -284,7 +284,6 @@ def calibrate(ctx, args, viewport):
                 if current_mesh["sha256"] != mesh["sha256"] or uv_affine.binding(ctx, viewport, stack, mesh["sha256"]) != native_binding:
                     raise PainterError("uv_affine_mesh_changed", "The native mesh or viewport binding changed before approval.")
                 mapping = uv_affine.approve(ctx, viewport, stack, mesh["sha256"], state["mapping"], restoration)
-                ctx.registry.evidence.add("painter_uv_calibrate")
                 job.succeed({**details(), "mapping": mapping, "restoration": restoration, "coordinate_mapping_authorized": True})
         except Exception as exc:
             failed(exc)

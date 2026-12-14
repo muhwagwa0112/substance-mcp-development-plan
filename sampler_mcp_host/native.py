@@ -7,6 +7,8 @@ ENUMS = ("Type", "Widget", "LayerType", "BlendMode", "AssetType", "ImageImportOp
          "MaterialModel", "PredefinedPreset", "MaterialExportFormat", "MaterialType",
          "ImageImportResolutionPolicy", "WaitStatus")
 
+UNIT_TO_METERS = {"m": 1.0, "cm": 0.01, "mm": 0.001, "in": 0.0254}
+
 
 def members(cls):
     return {name: getattr(cls, name) for name in dir(cls)
@@ -60,24 +62,81 @@ def dimensions(value):
     return result
 
 
-def physical_size(value):
-    # Installed 6.0.4 executable's PhysicalSizeUtils.prettyPrint converts vector3
-    # components with GUIApp.Units.stringToMeter(component, "cm").
-    factors = {"m": 100.0, "cm": 1.0, "mm": 0.1, "in": 2.54}
-    if not isinstance(value, dict) or value.get("unit") not in factors:
-        raise PreconditionError("physical_size_unit", "Specify m, cm, mm or in explicitly.")
+def normalize_physical_size_meters(value):
+    """Preserve explicit input unit and normalize to the common meter (m) model (S03)."""
+    if not isinstance(value, dict) or value.get("unit") not in UNIT_TO_METERS:
+        raise PreconditionError("physical_size_unit", "Specify m, cm, mm or in explicitly; unitless physical sizes are rejected.")
     values = (value.get("width"), value.get("height"), value.get("depth", 0))
     for i, item in enumerate(values):
         if type(item) not in (int, float) or not math.isfinite(item) or item < 0 or (i < 2 and item == 0):
             raise PreconditionError("invalid_physical_size", "Width/height must be positive, depth nonnegative and all values finite.")
-    return tuple(float(item) * factors[value["unit"]] for item in values)
+    factor = UNIT_TO_METERS[value["unit"]]
+    return tuple(float(item) * factor for item in values)
 
 
-def resolution_options(api, value=None):
+def physical_size(value):
+    # Installed 6.0.4 executable's PhysicalSizeUtils.prettyPrint converts vector3
+    # components with GUIApp.Units.stringToMeter(component, "cm").
+    # Normalize through the common meter model first, then convert to native cm.
+    meters = normalize_physical_size_meters(value)
+    return tuple(round(component * 100.0, 9) for component in meters)
+
+
+def physical_size_metadata(value):
+    meters = normalize_physical_size_meters(value)
+    cm = tuple(round(component * 100.0, 9) for component in meters)
+    return {
+        "input_unit": value["unit"],
+        "input_values": [float(value["width"]), float(value["height"]), float(value.get("depth", 0))],
+        "meters": list(meters),
+        "native_cm": list(cm),
+    }
+
+
+def resolve_target_dimensions(value=None, *, output_spec=None, source_dimensions=None, quality_tier=None):
+    """Resolve target dimensions without silently squashing rectangular sources to 2K square (S03)."""
     value = value or {}
-    return api.ImageResolutionOptions(add_crop=value.get("add_crop", False), upscale=value.get("upscale", False),
+    if "document_resolution" in value and value["document_resolution"] is not None:
+        return dimensions(value["document_resolution"]), "explicit_document_resolution"
+
+    if output_spec is not None:
+        entries = getattr(output_spec, "entries", None)
+        if entries is None and isinstance(output_spec, dict):
+            entries = output_spec.get("entries") or ()
+        for entry in entries or ():
+            w = entry.width if hasattr(entry, "width") else (entry.get("width") if isinstance(entry, dict) else None)
+            h = entry.height if hasattr(entry, "height") else (entry.get("height") if isinstance(entry, dict) else None)
+            if type(w) is int and type(h) is int and w > 0 and h > 0:
+                return dimensions({"width": w, "height": h}), "output_spec"
+
+    if source_dimensions is not None:
+        sw, sh = source_dimensions
+        if type(sw) is int and type(sh) is int and sw > 0 and sh > 0:
+            max_edge = 1024 if quality_tier == "draft" else 8192
+            if max(sw, sh) > max_edge:
+                scale = max_edge / float(max(sw, sh))
+                tw = max(1, int(round(sw * scale)))
+                th = max(1, int(round(sh * scale)))
+                return dimensions({"width": tw, "height": th}), "source_aspect_scaled"
+            return dimensions({"width": sw, "height": sh}), "source_aspect_preserved"
+
+    return (2048, 2048), "default_fallback"
+
+
+def resolution_options(api, value=None, *, output_spec=None, source_dimensions=None, quality_tier=None):
+    value = value or {}
+    target_dims, _ = resolve_target_dimensions(
+        value,
+        output_spec=output_spec,
+        source_dimensions=source_dimensions,
+        quality_tier=quality_tier,
+    )
+    return api.ImageResolutionOptions(
+        add_crop=value.get("add_crop", False),
+        upscale=value.get("upscale", False),
         policy=enum(api, "ImageImportResolutionPolicy", value.get("policy", "forced")),
-        document_resolution=dimensions(value.get("document_resolution", {"width": 2048, "height": 2048})))
+        document_resolution=target_dims,
+    )
 
 
 def require_changed(result, operation):

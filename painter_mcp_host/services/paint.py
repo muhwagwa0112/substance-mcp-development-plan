@@ -11,13 +11,19 @@ from PySide6.QtWidgets import QApplication, QWidget
 from substance_painter import application, layerstack, textureset, project, ui as painter_ui
 from painter_mcp_contract.paint import TOOLS
 from ..errors import PainterError, PreconditionError
+from ..host_versions import require_supported
 from . import ui, layers, output, paint_controls, paint_targets, history, paint_resources, skew, stencil, mesh_coordinates, paint_raster, paint_layer_raster, paint_layer_history, uv_coordinates, uv_affine, uv_calibration, uv_navigation, uv_mask_calibration
-from .paint_raster import capture as _raster
+from .paint_quality import StrokeQualityContract, evaluate_stroke_quality
+from .paint_raster import (
+    RasterTileSpec,
+    SAMPLE_TYPE_BYTES,
+    capture as _raster,
+    make_canonical_buffer,
+)
 
 
-def _viewport(name):
-    if application.version() != "12.1.5":
-        raise PainterError("ui_version_unprobed", "The viewport input profile is established only for Painter 12.1.5.")
+def _viewport(name, operation="painter_paint_stroke"):
+    require_supported(application.version(), operation)
     matches = [w for w in ui._root().findChildren(QWidget)
                if w.objectName() == name and w.metaObject().className() == "Alg::PaintViewer"]
     if len(matches) != 1 or not matches[0].isVisible() or not matches[0].isEnabled():
@@ -25,6 +31,71 @@ def _viewport(name):
     if matches[0].width() < 32 or matches[0].height() < 32:
         raise PainterError("viewport_unavailable", "Native paint viewport is too small.")
     return matches[0]
+
+
+def _canonical_buffers_from_packed(raw_bytes, info, default_channel):
+    """Reconstruct per-tile CanonicalRasterBuffer dict from packed bytes + raster info."""
+    tiles_meta = info.get("tiles")
+    if tiles_meta:
+        buffers = {}
+        offset = 0
+        for tile in tiles_meta:
+            w, h = int(tile["width"]), int(tile["height"])
+            stype = tile.get("sample_type", info.get("sample_type", "uint8"))
+            ch = int(tile.get("channels", info.get("channels", 4)))
+            alpha = tile.get("alpha", info.get("alpha", "straight"))
+            byte_len = w * h * ch * SAMPLE_TYPE_BYTES.get(stype, 1)
+            spec = RasterTileSpec(
+                tile_id=tile["udim"], width=w, height=h, sample_type=stype,
+                channels=ch, alpha=alpha, uv_tile=tuple(tile["uv_tile"]),
+                native_channel_name=tile.get("native_channel_name"),
+            )
+            buffers[tile["udim"]] = make_canonical_buffer(spec, raw_bytes[offset:offset + byte_len])
+            offset += byte_len
+        return {default_channel: buffers}
+    w, h = int(info["width"]), int(info["height"])
+    stype = info.get("sample_type", "uint8")
+    ch = int(info.get("channels", 4))
+    alpha = info.get("alpha", "straight")
+    spec = RasterTileSpec(tile_id="default", width=w, height=h, sample_type=stype, channels=ch, alpha=alpha)
+    return {default_channel: {"default": make_canonical_buffer(spec, raw_bytes)}}
+
+
+def _count_pixel_diffs(before_bytes, after_bytes, info):
+    """Exact per-pixel byte comparison honoring per-tile dimensions and sample_type (P01/P02)."""
+    tiles_meta = info.get("tiles")
+    if tiles_meta:
+        total = 0
+        per_tile = []
+        offset = 0
+        for tile in tiles_meta:
+            w, h = int(tile["width"]), int(tile["height"])
+            stype = tile.get("sample_type", info.get("sample_type", "uint8"))
+            ch = int(tile.get("channels", info.get("channels", 4)))
+            step = ch * SAMPLE_TYPE_BYTES.get(stype, 1)
+            byte_len = w * h * step
+            end = offset + byte_len
+            tile_changed = sum(
+                before_bytes[j:j + step] != after_bytes[j:j + step]
+                for j in range(offset, end, step)
+            )
+            total += tile_changed
+            per_tile.append({
+                "udim": tile["udim"],
+                "uv_tile": list(tile["uv_tile"]),
+                "changed_pixels": tile_changed,
+                "width": w,
+                "height": h,
+                "sample_type": stype,
+                "channels": ch,
+            })
+            offset = end
+        return total, per_tile
+    stype = info.get("sample_type", "uint8")
+    ch = int(info.get("channels", 4))
+    step = ch * SAMPLE_TYPE_BYTES.get(stype, 1)
+    total = sum(before_bytes[i:i + step] != after_bytes[i:i + step] for i in range(0, len(before_bytes), step))
+    return total, None
 
 
 def stroke(ctx, args, _skew=None, _stencil_only=False):
@@ -166,7 +237,21 @@ def stroke(ctx, args, _skew=None, _stencil_only=False):
                                  QPointingDevice.PointerType.Pen,
                                  QInputDevice.Capability.Position | QInputDevice.Capability.Pressure,
                                  1, 1, parent=viewport)
-    job = ctx.jobs.create("uv_frame_calibration" if uv_calibration else "stencil_input" if _stencil_only else "skew_stroke" if _skew is not None else "paint_stroke")
+    quality_contract = None
+    if "quality_contract" in args and args["quality_contract"] is not None:
+        quality_contract = (
+            args["quality_contract"]
+            if isinstance(args["quality_contract"], StrokeQualityContract)
+            else StrokeQualityContract.from_dict(args["quality_contract"])
+        )
+    job_operation = (
+        "painter_stencil_input" if _stencil_only
+        else ("painter_skew_stroke" if _skew is not None else "painter_paint_stroke")
+    )
+    job = ctx.jobs.create(
+        "uv_frame_calibration" if uv_calibration else "stencil_input" if _stencil_only else "skew_stroke" if _skew is not None else "paint_stroke",
+        operation=job_operation,
+    )
     job.start()
     temp = tempfile.TemporaryDirectory(prefix="painter-mcp-stroke-")
     before_path, after_path = Path(temp.name) / "before.png", Path(temp.name) / "after.png"
@@ -300,7 +385,7 @@ def stroke(ctx, args, _skew=None, _stencil_only=False):
             paint_layer_raster.require_same_maps(before, before_info, after, after_info)
         if before_info.get("tiles") and [item["uv_tile"] for item in before_info["tiles"]] != [item["uv_tile"] for item in after_info.get("tiles", [])]:
             raise PainterError("paint_udim_tiles_changed", "Evidence tile identities changed during the stroke.")
-        changed = sum(before[i:i + 4] != after[i:i + 4] for i in range(0, len(before), 4))
+        changed, changed_tiles = _count_pixel_diffs(before, after, before_info)
         data = {"uid": uid, "target": target, "tool": tool, "viewport": viewport_name, "coordinate_space": "normalized_viewport",
                 "calibrate_uv_frame": uv_calibration,
                 "raster_uid": raster_uid, "raster_scope": raster_scope,
@@ -319,13 +404,21 @@ def stroke(ctx, args, _skew=None, _stencil_only=False):
             data["coordinate_space"] = coordinate_space
             data["mesh_mapping"] = mesh_mapping
         if evidence_tiles:
-            stride = resolution * resolution * 4
             data["raster_stack"] = ctx.refs.put(stack, "stack", stack.stack_id)
-            data["changed_tiles"] = [{"udim": 1001 + u + 10 * v, "uv_tile": [u, v],
-                                     "changed_pixels": sum(before[j:j + 4] != after[j:j + 4]
-                                                           for j in range(i * stride, (i + 1) * stride, 4))}
-                                    for i, (u, v) in enumerate(evidence_tiles)]
-        if not changed:
+            data["changed_tiles"] = changed_tiles
+        if quality_contract is not None:
+            ch_key = (args.get("native_channel_name") if native_layer_evidence and target == "content" else channel) or "default"
+            before_bufs = _canonical_buffers_from_packed(before, before_info, ch_key)
+            after_bufs = _canonical_buffers_from_packed(after, after_info, ch_key)
+            evaluation = evaluate_stroke_quality(before_bufs, after_bufs, quality_contract)
+            data["quality_evaluation"] = evaluation
+            if not evaluation["passed"]:
+                if uv_calibration:
+                    uv_coordinates.invalidate_calibration(ctx)
+                fail_code = "stroke_quality_mismatch" if evaluation["status"] != "stroke_pixels_unchanged" else "stroke_pixels_unchanged"
+                job.fail(fail_code, "Stroke observation did not satisfy the StrokeQualityContract: " + str(evaluation.get("failure_reason")), data)
+                return
+        elif not changed:
             if uv_calibration:
                 uv_coordinates.invalidate_calibration(ctx)
             job.fail("stroke_pixels_unchanged", "Native viewport input did not change the target layer/channel raster. No stroke completion is established.", data)
@@ -368,7 +461,6 @@ def stroke(ctx, args, _skew=None, _stencil_only=False):
                 data["uv_frame_calibration"] = {"available": False, "diagnostic": getattr(exc, "data", None)}
                 job.fail(getattr(exc, "code", type(exc).__name__), str(exc), data)
                 return
-        ctx.registry.evidence.add("painter_skew_stroke" if _skew is not None else "painter_paint_stroke")
         job.succeed(data)
 
     def export_failed(exc):
@@ -508,7 +600,6 @@ def stroke(ctx, args, _skew=None, _stencil_only=False):
                     raise PainterError("stencil_changed_paint_settings", "Stencil input changed observed brush/material settings; no transform completion is established.",
                                        {"before": stencil_parameters, "after": current_parameters})
                 if _stencil_only:
-                    ctx.registry.evidence.add("painter_stencil_input")
                     job.succeed({"uid": uid, "target": target, "viewport": viewport_name, "coordinate_space": "normalized_viewport",
                                  "raster_uid": raster_uid, "raster_scope": raster_scope,
                                  "raster_stack": ctx.refs.put(stack, "stack", stack.stack_id) if udim_stack is not None else None,
@@ -600,21 +691,28 @@ def stroke(ctx, args, _skew=None, _stencil_only=False):
 
 
 def register(registry):
-    registry.add(TOOLS[0], stroke)
-    registry.add(TOOLS[1], status)
-    registry.add(TOOLS[2], settings)
-    registry.add(TOOLS[3], paint_resources.apply)
-    registry.add(TOOLS[4], skew.status)
-    registry.add(TOOLS[5], skew.settings)
-    registry.add(TOOLS[6], skew_stroke)
-    registry.add(TOOLS[7], stencil_input)
-    registry.add(TOOLS[8], lambda ctx, args: uv_coordinates.frame(ctx, args, _viewport("TextureViewer")))
-    registry.add(TOOLS[9], lambda ctx, args: uv_calibration.calibrate(ctx, args, _viewport("TextureViewer")))
-    registry.add(TOOLS[10], lambda ctx, args: uv_navigation.navigate(ctx, args, _viewport("TextureViewer")))
-    registry.add(TOOLS[11], paint_layer_raster.snapshot)
-    registry.add(TOOLS[12], paint_layer_history.perform)
-    registry.add(TOOLS[13], paint_layer_history.status)
-    registry.add(TOOLS[14], lambda ctx, args: uv_mask_calibration.calibrate(ctx, args, _viewport("TextureViewer")))
+    handler_map = {
+        "painter_paint_stroke": stroke,
+        "painter_paint_status": status,
+        "painter_paint_settings": settings,
+        "painter_paint_resource": paint_resources.apply,
+        "painter_skew_status": skew.status,
+        "painter_skew_settings": skew.settings,
+        "painter_skew_stroke": skew_stroke,
+        "painter_stencil_input": stencil_input,
+        "painter_uv_frame": lambda ctx, args: uv_coordinates.frame(ctx, args, _viewport("TextureViewer", "painter_uv_frame")),
+        "painter_uv_calibrate": lambda ctx, args: uv_calibration.calibrate(ctx, args, _viewport("TextureViewer", "painter_uv_calibrate")),
+        "painter_uv_navigate": lambda ctx, args: uv_navigation.navigate(ctx, args, _viewport("TextureViewer", "painter_uv_navigate")),
+        "painter_paint_raster": paint_layer_raster.snapshot,
+        "painter_paint_raster_history": paint_layer_history.perform,
+        "painter_paint_raster_history_status": paint_layer_history.status,
+        "painter_uv_mask_calibrate": lambda ctx, args: uv_mask_calibration.calibrate(ctx, args, _viewport("TextureViewer", "painter_uv_mask_calibrate")),
+    }
+    descriptor_names = [d["name"] for d in TOOLS]
+    if len(descriptor_names) != len(set(descriptor_names)) or set(descriptor_names) != set(handler_map):
+        raise ValueError("Painter paint tool/handler mismatch.")
+    for descriptor in TOOLS:
+        registry.add(descriptor, handler_map[descriptor["name"]])
 
 
 def skew_stroke(ctx, args):

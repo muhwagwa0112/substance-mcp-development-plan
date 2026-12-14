@@ -2,7 +2,8 @@
 from pathlib import Path
 
 from substance_mcp_common.errors import PreconditionError, HostError
-from .base import package_key
+from .base import package_key, NATIVE_ERRORS
+from .packages import verify_sbs_backup
 
 
 class Dependencies:
@@ -11,7 +12,17 @@ class Dependencies:
         def visit(owner, depth):
             if depth > 32:
                 raise PreconditionError("dependency_depth", "Package dependencies exceed depth 32.")
-            for dependency in owner.getDependencies() or []:
+            try:
+                deps = list(owner.getDependencies() or [])
+            except NATIVE_ERRORS as exc:
+                result.append({
+                    "owner_uid": owner.getUID(),
+                    "depth": depth,
+                    "unreadable": True,
+                    "error": str(exc),
+                })
+                return
+            for dependency in deps:
                 native = dependency.getPackage()
                 path = dependency.getFilePath()
                 resolved_path = native.getFilePath() if native is not None else None
@@ -29,6 +40,31 @@ class Dependencies:
                     visit(native, depth + 1)
         visit(package, 0)
         return result
+
+    def compare_package_with_backup(self, package, backup_path):
+        """Compare live package identifiers and dependencies against an isolated .sbs copy (DS-07)."""
+        live_ids = sorted(
+            r.getIdentifier() for r in (package.getChildrenResources(True) or [])
+            if getattr(r, "getIdentifier", None) and r.getIdentifier()
+        )
+        live_deps = sorted(
+            d.getFilePath() for d in (package.getDependencies() or [])
+            if d.getFilePath()
+        )
+        check = verify_sbs_backup(
+            backup_path,
+            expected_identifiers=live_ids,
+            expected_dependencies=live_deps,
+        )
+        backup_ids = set(check.get("observed_identifiers") or ())
+        live_id_set = set(live_ids)
+        return {
+            "backup_valid": check["valid_recovery_basis"],
+            "identifiers_match": live_id_set == backup_ids,
+            "added_in_live": sorted(live_id_set - backup_ids),
+            "removed_from_live": sorted(backup_ids - live_id_set),
+            "verification": check,
+        }
 
     def op_package_dependencies(self, args):
         package = self.resolve(args["package"], "package")

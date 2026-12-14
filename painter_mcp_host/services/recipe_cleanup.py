@@ -14,9 +14,21 @@ def document_nodes():
 
 
 def insertion_nodes(result):
+    if not isinstance(result, dict):
+        return []
     data = result.get("data", {}).get("result", {}) if result.get("status") == "partial_failure" else result
+    if not isinstance(data, dict):
+        return []
     data = data.get("readable_state", data)
-    return data.get("nodes", [])
+    if not isinstance(data, dict):
+        return []
+    nodes = data.get("nodes")
+    if isinstance(nodes, list):
+        return nodes
+    single = data.get("node")
+    if isinstance(single, dict) and "uid" in single:
+        return [single]
+    return []
 
 
 def _sources(node):
@@ -131,7 +143,8 @@ def remove_created(ctx, roots, preexisting, document):
         except Exception as exc:
             errors.append({"uid": item["uid"], "error": {"code": getattr(exc, "code", type(exc).__name__), "message": str(exc)}})
     return {"attempted": True, "skipped": skipped, "errors": errors, "already_missing_uids": sorted(set(already_missing)),
-            "preexisting_edits_reverted": False, "_owned": list(owned.values())}
+            "preexisting_edits_reverted": False, "preserved_preexisting_count": len(preexisting),
+            "_owned": list(owned.values())}
 
 
 def finish_cleanup(ctx, result, document):
