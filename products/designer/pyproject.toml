@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "substance-designer-mcp-next"
+version = "0.1.0"
+requires-python = ">=3.11"
+description = "Independent Substance designer MCP runtime"
+dependencies = ["substance-mcp-common==0.1.0", "mcp>=1.25,<2"]
+
+[tool.uv]
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "../../designer_mcp/**/*.py" },
+  { file = "../../designer_mcp_contract/**/*.py" },
+  { file = "../../designer_mcp_host/**/*.py" },
+  { file = "../../designer_mcp_host/**/*.json" },
+]
+
+[project.scripts]
+designer-mcp = "designer_mcp.server:main"
+designer-mcp-install = "designer_mcp.install:main"
+designer-mcp-launch = "designer_mcp.launch:main"
+
+[tool.hatch.build.targets.wheel]
+packages = []
+exclude = ["**/__pycache__/**", "**/*.pyc"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"../../designer_mcp" = "designer_mcp"
+"../../designer_mcp_contract" = "designer_mcp_contract"
+"../../designer_mcp_host" = "designer_mcp_host"
+
+[tool.uv.sources]
+substance-mcp-common = { path = "../common" }

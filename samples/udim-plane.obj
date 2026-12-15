@@ -1,0 +1,18 @@
+# Two adjacent XZ planes, one material, UV tiles 1001 and 1002 (cm).
+o MCP_UDIM_Plane
+v -5 0 -5
+v 0 0 -5
+v 0 0 5
+v -5 0 5
+v 5 0 -5
+v 5 0 5
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+vt 2 0
+vt 2 1
+vn 0 1 0
+usemtl MCP_UDIM
+f 1/1/1 4/4/1 3/3/1 2/2/1
+f 2/2/1 3/3/1 6/6/1 5/5/1

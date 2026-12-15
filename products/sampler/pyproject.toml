@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "substance-sampler-mcp-next"
+version = "0.1.0"
+requires-python = ">=3.11"
+description = "Independent Substance sampler MCP runtime"
+dependencies = ["substance-mcp-common==0.1.0", "mcp>=1.25,<2"]
+
+[tool.uv]
+cache-keys = [
+  { file = "pyproject.toml" },
+  { file = "../../sampler_mcp/**/*.py" },
+  { file = "../../sampler_mcp_contract/**/*.py" },
+  { file = "../../sampler_mcp_host/**/*.py" },
+  { file = "../../sampler_mcp_host/loader/*.qml" },
+  { file = "../../sampler_mcp_host/loader/*.svg" },
+  { file = "../../sampler_mcp_host/loader/*.json" },
+]
+
+[project.scripts]
+sampler-mcp = "sampler_mcp.server:main"
+sampler-mcp-install = "sampler_mcp.install:main"
+sampler-mcp-launch = "sampler_mcp.launch:main"
+
+[tool.hatch.build.targets.wheel]
+packages = []
+exclude = ["**/__pycache__/**", "**/*.pyc"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"../../sampler_mcp" = "sampler_mcp"
+"../../sampler_mcp_contract" = "sampler_mcp_contract"
+"../../sampler_mcp_host" = "sampler_mcp_host"
+
+[tool.uv.sources]
+substance-mcp-common = { path = "../common" }

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "substance-painter-mcp-next"
+version = "0.1.0"
+description = "Independent MCP server and Qt6 bridge for Substance 3D Painter"
+requires-python = ">=3.11"
+dependencies = ["mcp>=1.25,<2", "substance-mcp-common==0.1.0"]
+
+[project.scripts]
+painter-mcp = "painter_mcp.server:main"
+painter-mcp-install = "painter_mcp.install:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["painter_mcp", "painter_mcp_contract", "painter_mcp_host"]
+
+[tool.uv.sources]
+substance-mcp-common = { path = "products/common" }
