@@ -1,8 +1,20 @@
 # Substance MCP Next
 
+<p align="center">
+  <strong>If Substance MCP Next saves you time, consider supporting its continued development, testing, and maintenance.</strong>
+</p>
+
+<p align="center">
+  <a href="https://ko-fi.com/muhwagwa0112">
+    <img src="docs/assets/kofi-support-red.png"
+         alt="Support Muhwagwa0112 on Ko-fi"
+         width="420">
+  </a>
+</p>
+
 Painter, Sampler, Designer 각각의 독립 stdio MCP 서버와 앱 내부 플러그인입니다. Adobe API는 해당 앱의 Python/Qt 메인 스레드에서 실행합니다. 외부 Python 환경과 앱 내장 Python 환경은 분리됩니다.
 
-전체 범위는 [개발 계획](https://github.com/muhwagwa0112/substance-mcp-development-plan/tree/254ba75dced1e0c677eaf028ec9b2cd210db6110)의 69개 기능군입니다. 도구 목록의 존재는 전체 계획의 완료를 뜻하지 않습니다. `capabilities`의 기능별 상태와 실제 실행 결과를 함께 확인하세요.
+전체 범위는 [종합 개발 계획](docs/00-MASTER-PLAN.md)([초기 커밋 기준](https://github.com/muhwagwa0112/substance-mcp-development-plan/tree/254ba75dced1e0c677eaf028ec9b2cd210db6110))의 69개 기능군이며, 2026-11-15 검수된 [코드 수정 명세](docs/substance-implementation-ready.md)와 2026-12-14 감사 수정 및 최신 호스트(Painter 12.2.1 · Sampler 6.1.0.0 · Designer 16.1.0) 호환성 확장이 반영돼 있습니다. 도구 목록의 존재는 전체 계획의 완료를 뜻하지 않습니다. `capabilities`의 기능별 상태와 실제 실행 결과를 함께 확인하세요.
 
 | 제품 | 실행 중 확인한 버전 | 외부 진입점 | 호스트 설치 위치 |
 |---|---|---|---|
@@ -156,7 +168,7 @@ uv sync --locked --python 3.13
 네이티브 enum은 현재 멤버 이름을 사용합니다. 중첩 설정 모델은 다음과 같이 전달합니다.
 
 ```json
-{"mesh_path":"D:/SP_MCP/samples/plane.obj","settings":{"default_texture_resolution":512,"normal_map_format":{"$enum":"project.NormalMapFormat","value":"OpenGL"}}}
+{"mesh_path":"C:/path/to/substance-mcp/samples/plane.obj","settings":{"default_texture_resolution":512,"normal_map_format":{"$enum":"project.NormalMapFormat","value":"OpenGL"}}}
 ```
 
 레이어·텍스처셋·stack 참조는 현재 세션/문서에서 발급한 값을 사용합니다. 쓰기 뒤 반환되는 참조는 새 revision을 가지며, 이전 참조는 `painter_reference_refresh`로 다시 확인합니다. 열기/닫기/재열기는 이전 참조를 무효화합니다. UI에서 발생하는 구조 변경은 쓰기 전에 비교합니다.
@@ -252,7 +264,7 @@ SBSAR Fill의 별도 실기에서도 노드·소스 UID 변경을 반환했고, 
 ```json
 {
   "exportShaderParams": false,
-  "exportPath": "D:/SP_MCP/samples/output/textures",
+  "exportPath": "C:/path/to/substance-mcp/samples/output/textures",
   "defaultExportPreset": "현재 조회한 프리셋 URL",
   "exportList": [{"rootPath": "MCP_Sample"}],
   "exportParameters": [{"parameters": {
@@ -276,7 +288,7 @@ Painter 12.1.5에서 전용 샘플의 프로젝트 생성·채널 추가·저장
 
 ```json
 {
-  "path": "D:/SP_MCP/samples/output/painter-iray-demo.png",
+  "path": "C:/path/to/substance-mcp/samples/output/painter-iray-demo.png",
   "settings": {
     "min_samples": 5, "max_samples": 16, "max_time_seconds": 10,
     "width": 512, "height": 512
@@ -323,7 +335,7 @@ Paint 효과는 효과 자체의 UID를 선택하며 `target`은 실제 Content/
   "pressures": [0.2, 0.6, 1.0],
   "brush_settings": {"size": 10, "spacing": 20, "size_pressure": true},
   "channel_identifier": "baseColor",
-  "result_path": "D:/SP_MCP/samples/output/paint-stroke.png"
+  "result_path": "C:/path/to/substance-mcp/samples/output/paint-stroke.png"
 }
 ```
 
@@ -402,3 +414,13 @@ Path 입력은 `tool:"path_paint"|"path_fill"|"path_ribbon"|"path_eraser"|"path_
 ## 복원
 
 `--uninstall`은 설치 기록의 해시와 일치하는 새 플러그인 파일만 제거합니다. 사용자가 수정한 파일은 보존합니다. `--restore-backup <절대 경로>`는 해당 Painter의 `python/mcp-next-backups` 안에 있는 백업만 복원합니다. `--migrate-legacy`는 식별된 기존 MCP startup과 `painter_plugin.py`를 백업으로 이동하며, 이미 실행 중인 기존 서버의 종료에는 Painter 재시작이 필요합니다.
+
+## Support
+
+Questions and bug reports: [issues](https://github.com/muhwagwa0112/substance-mcp-development-plan/issues).
+
+If the project is useful to you, you can support its continued development on [Ko-fi](https://ko-fi.com/muhwagwa0112).
+
+## License
+
+[MIT](LICENSE). Adobe, Substance 3D Painter, Substance 3D Sampler, and Substance 3D Designer are trademarks of Adobe Inc.; this project is not affiliated with or endorsed by Adobe.

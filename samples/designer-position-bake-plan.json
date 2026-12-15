@@ -34,8 +34,8 @@
     }
   ],
   "enable_mip_diffusion": true,
-  "low_scene_path": "D:/SP_MCP/samples/plane.obj",
-  "output_path": "D:/SP_MCP/samples/output",
+  "low_scene_path": "plane.obj",
+  "output_path": "output",
   "padding_radius": 1,
   "per_fragment_binormal": false,
   "sbsoutput_place_into_specific_folder": false,
